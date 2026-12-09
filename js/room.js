@@ -6,7 +6,7 @@
 //   host: '<uid>',              เจ้าของห้อง
 //   status: 'lobby' | 'playing' | 'finished',
 //   round: 1,                   รอบที่เท่าไร
-//   players: { '<uid>': { name, joinedAt } },
+//   players: { '<uid>': { name, joinedAt } },   สูงสุด 10 คน (PLAYER_CAP)
 //   online: { '<uid>': true },  ใครเปิดหน้าห้องอยู่ตอนนี้
 //   order: ['<uid>', ...],      ลำดับที่นั่งตอนเล่น
 //   game: { state: '<JSON>', result: '<JSON>', moves: 12 }
@@ -15,7 +15,7 @@
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // ตัด I กับ O ออก จะได้ไม่สับสนกับเลข 1 และ 0
 const STALE_MS = 3 * 24 * 60 * 60 * 1000;   // ห้องที่ไม่มีใครขยับ 3 วัน ให้ใช้โค้ดซ้ำได้
-export const PLAYER_CAP = 8;
+export const PLAYER_CAP = 10;
 
 export function randomCode() {
   let s = '';
@@ -189,15 +189,10 @@ export function createRoomApi(net, getGame) {
     return { room };
   });
 
-  const move = (code, uid, mv) => update(code, room => {
-    const g = getGame(room.gameId);
-    if (!g) return { error: 'ไม่รู้จักเกมในห้องนี้' };
-    if (room.status !== 'playing' || !room.game) return { error: room.status === 'finished' ? 'เกมจบไปแล้ว' : 'เกมยังไม่เริ่ม' };
+  // ใช้คำสั่งเดินของที่นั่ง seat กับสถานะเกม แล้วเก็บผลลงห้อง
+  function apply(room, g, seat, mv, state) {
     const order = room.order || [];
-    const seat = order.indexOf(uid);
-    if (seat < 0) return { error: 'คุณไม่ได้อยู่ในเกมนี้' };
     const players = order.map(id => ({ id, name: (room.players && room.players[id] && room.players[id].name) || '' }));
-    const state = JSON.parse(room.game.state);
     const next = g.move(state, mv, { seat, players, random: Math.random });
     const after = next === undefined ? state : next;
     const result = g.result ? g.result(after, { players }) : null;
@@ -207,6 +202,59 @@ export function createRoomApi(net, getGame) {
       room.status = 'finished';
       room.game.result = JSON.stringify(result);
     }
+    return room;
+  }
+
+  const move = (code, uid, mv) => update(code, room => {
+    const g = getGame(room.gameId);
+    if (!g) return { error: 'ไม่รู้จักเกมในห้องนี้' };
+    if (room.status !== 'playing' || !room.game) return { error: room.status === 'finished' ? 'เกมจบไปแล้ว' : 'เกมยังไม่เริ่ม' };
+    const seat = (room.order || []).indexOf(uid);
+    if (seat < 0) return { error: 'คุณไม่ได้อยู่ในเกมนี้' };
+    return { room: apply(room, g, seat, mv, JSON.parse(room.game.state)) };
+  });
+
+  // เจ้าของห้องเดินแทนคนที่หลุดจากห้อง (เกมต้องมี autoMove บอกว่าจะเดินอะไร)
+  const autoPlay = (code, uid, target) => update(code, room => {
+    const g = getGame(room.gameId);
+    if (!g || typeof g.autoMove !== 'function') return { error: 'เกมนี้ยังเล่นแทนไม่ได้' };
+    if (!isHostLike(room, uid)) return { error: 'เฉพาะเจ้าของห้องที่เล่นแทนได้' };
+    if (room.status !== 'playing' || !room.game) return { noop: true };
+    if (isOnline(room, target)) return { error: 'เขากลับมาแล้ว ให้เขาเล่นเองนะ' };
+    const seat = (room.order || []).indexOf(target);
+    if (seat < 0) return { noop: true };
+    const state = JSON.parse(room.game.state);
+    const turns = [].concat(g.turn ? g.turn(state) : []);
+    if (!turns.includes(seat)) return { noop: true };
+    const players = room.order.map(id => ({ id, name: (room.players[id] && room.players[id].name) || '' }));
+    const mv = g.autoMove(copy(state), seat, { players, random: Math.random });
+    return { room: apply(room, g, seat, mv, state) };
+  });
+
+  // กลับเข้าที่นั่งเดิมจากเครื่องหรือเบราว์เซอร์อื่น: รับช่วงที่นั่งของคนที่หลุดอยู่
+  const claim = (code, uid, target) => update(code, room => {
+    const p = room.players && room.players[target];
+    if (!p || p.test) return { error: 'ไม่พบที่นั่งนี้แล้ว' };
+    if (room.players[uid]) return { error: 'คุณมีที่นั่งในห้องนี้อยู่แล้ว' };
+    if (isOnline(room, target)) return { error: 'ที่นั่งนี้ยังมีคนใช้อยู่' };
+    room.players[uid] = p;
+    delete room.players[target];
+    if (room.online) delete room.online[target];
+    if (room.order) room.order = room.order.map(id => (id === target ? uid : id));
+    if (room.host === target) room.host = uid;
+    return { room };
+  });
+
+  // เปลี่ยนเกมของห้อง (ตอนอยู่ในห้องรอ) คนในห้องอยู่ครบเหมือนเดิม
+  const setGame = (code, uid, gameId) => update(code, room => {
+    const g = getGame(gameId);
+    if (!g) return { error: 'ไม่พบเกมนี้' };
+    if (!isHostLike(room, uid)) return { error: 'เฉพาะเจ้าของห้องที่เปลี่ยนเกมได้' };
+    if (room.status !== 'lobby') return { error: 'เปลี่ยนเกมได้ตอนอยู่ในห้องรอ' };
+    if (room.gameId === gameId) return { noop: true };
+    const count = Object.keys(room.players || {}).length;
+    if (count > Math.min(g.maxPlayers, PLAYER_CAP)) return { error: `${g.name} เล่นได้สูงสุด ${g.maxPlayers} คน ตอนนี้ในห้องมี ${count} คน` };
+    room.gameId = gameId;
     return { room };
   });
 
@@ -215,7 +263,7 @@ export function createRoomApi(net, getGame) {
     const g = getGame(room.gameId);
     room.players = room.players || {};
     if (room.status !== 'lobby') return { error: 'เพิ่มได้เฉพาะตอนรอเริ่มเกม' };
-    if (g && Object.keys(room.players).length >= g.maxPlayers) return { error: 'ห้องเต็มแล้ว' };
+    if (g && Object.keys(room.players).length >= Math.min(g.maxPlayers, PLAYER_CAP)) return { error: 'ห้องเต็มแล้ว' };
     const used = new Set(Object.values(room.players).map(p => p.name));
     let k = 1;
     while (used.has('ทดสอบ ' + k)) k++;
@@ -223,5 +271,5 @@ export function createRoomApi(net, getGame) {
     return { room };
   });
 
-  return { create, join, rename, leave, kick, start, restart, toLobby, move, addTester };
+  return { create, join, rename, leave, kick, start, restart, toLobby, move, autoPlay, claim, setGame, addTester };
 }

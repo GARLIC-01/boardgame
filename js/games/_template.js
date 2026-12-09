@@ -23,12 +23,12 @@ export default {
   // ภาพหน้ากล่อง (SVG) ขนาด 320×200 ไม่ใส่ก็ได้
   cover: `<svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 <rect width="320" height="200" fill="#9b5de5"/>
-<text x="160" y="128" text-anchor="middle" font-family="Mitr, sans-serif" font-size="90" fill="#fff">21</text>
+<text x="160" y="132" text-anchor="middle" font-family="Noto Sans Thai, sans-serif" font-weight="900" font-size="96" fill="#fff">21</text>
 </svg>`,
   // CSS เฉพาะเกมนี้ (ไม่ใส่ก็ได้) ตั้งชื่อคลาสขึ้นต้นด้วย id เกม จะได้ไม่ชนกับเกมอื่น
   css: `
 .count21{display:grid;gap:16px;justify-items:center;text-align:center}
-.count21-total{font-family:Mitr,sans-serif;font-size:72px;line-height:1;color:var(--sun)}
+.count21-total{font-size:80px;font-weight:900;font-stretch:80%;line-height:1;color:var(--sun)}
 `,
 
   // ---------- กติกา ----------
@@ -72,16 +72,36 @@ export default {
   // seat = ที่นั่งของคนที่ดูอยู่ (-1 = คนดู)
   // view(state, seat) { return state; },
 
+  // (ไม่ใส่ก็ได้) การเดินอัตโนมัติของที่นั่ง seat ใช้ตอนเจ้าของห้องกด "เล่นแทน" คนที่หลุดจากห้อง
+  // คืนข้อมูลการเดินแบบเดียวกับที่ render ส่งผ่าน ctx.send(...)
+  autoMove(state, seat) {
+    return { add: state.total + 3 <= 21 ? 3 : 21 - state.total };
+  },
+
   // วาดกระดานลงใน el ทุกครั้งที่ข้อมูลเปลี่ยน
   // ctx.state    สถานะเกม           ctx.players  [{ name, color, online, seat }]
   // ctx.seat     ที่นั่งของเรา        ctx.myTurn   ถึงตาเราไหม
   // ctx.finished เกมจบหรือยัง        ctx.result   ผลจาก result()
   // ctx.send(m)  ส่งการเดิน           ctx.h        ตัวช่วยสร้าง element
+  //
+  // ---------- ภาพเคลื่อนไหว (ไม่ใช้ก็ได้) ----------
+  // ctx.prev        สถานะครั้งก่อนที่จอนี้วาด (null = เพิ่งเปิดหน้า ไม่ต้องเล่นภาพเคลื่อนไหว)
+  // ctx.prevMoves / ctx.moves  ถ้าไม่เท่ากัน แปลว่ามีคนเพิ่งเดิน
+  // ctx.fx          ชุดเอฟเฟกต์ เช่น
+  //                 fx.pop(el) เด้งเข้ามา, fx.bump(el) ขยายแวบเดียว, fx.shake(el) สั่น
+  //                 fx.countUp(el, จาก, ถึง) ตัวเลขวิ่ง, fx.flyTo(จาก, ถึง, ชิ้นที่บิน)
+  //                 fx.burstFrom(el) ประกาย, fx.confetti() พลุกระดาษ
+  //                 fx.makeDie() / fx.rollDie(die, แต้ม) ลูกเต๋า 3 มิติ
+  // ctx.after(fn)   ทำ fn หลังกระดานขึ้นจอแล้ว (ใช้ตอนต้องวัดตำแหน่ง)
+  // ctx.keep(key, สร้าง)  ใช้ชิ้นเดิมข้ามการวาดใหม่ ภาพเคลื่อนไหวที่เล่นอยู่จะไม่สะดุด
+  // ctx.suspense(ms) ขอให้ระบบรอ ms ก่อนบอกว่าตาใครหรือใครชนะ (ไว้ลุ้นตอนภาพเคลื่อนไหว)
+  // ทุกเอฟเฟกต์จะหยุดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว" ไว้
   render(el, ctx) {
-    const { state, h, myTurn, finished } = ctx;
+    const { state, prev, h, myTurn, finished, fx } = ctx;
+    const total = h('div', { class: 'count21-total' }, String(state.total));
     el.append(h('div', { class: 'count21' },
       h('p', { class: 'on-table' }, 'ผลรวมตอนนี้'),
-      h('div', { class: 'count21-total' }, String(state.total)),
+      total,
       finished ? null : h('div', { class: 'row center' },
         [1, 2, 3].map(n => h('button', {
           class: 'btn sun big',
@@ -89,5 +109,10 @@ export default {
           disabled: !myTurn || state.total + n > 21,
           onclick: () => ctx.send({ add: n }),
         }, '+' + n)))));
+    // มีคนเพิ่งบวกเลข: ให้ตัวเลขวิ่งขึ้นแล้วเด้ง
+    if (prev && prev.total !== state.total) {
+      fx.countUp(total, prev.total, state.total);
+      fx.bump(total, { scale: 1.3 });
+    }
   },
 };
