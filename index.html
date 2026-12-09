@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>โต๊ะบอร์ดเกม</title>
+<meta name="claude:search" content="เว็บรวมบอร์ดเกมออนไลน์ไว้เล่นกับเพื่อน เลือกเกมจากชั้นวาง สร้างห้อง แล้วส่งโค้ดห้อง 4 ตัวอักษรหรือลิงก์ให้เพื่อนเข้ามาเล่นพร้อมกันจากคนละที่ มีเกมตัวอย่างลุ้นเต๋าและ XO หน้าตาเป็นโต๊ะเกมสีคราม กล่องเกมขอบหนาสีสด และหมากรูปคนสีประจำที่นั่ง คล้ายเว็บ Board Game Arena หรือ lobby ของ party game">
+<meta name="description" content="เว็บรวมบอร์ดเกมไว้เล่นกับเพื่อน สร้างห้องแล้วส่งโค้ดให้เพื่อนเข้ามาเล่นพร้อมกัน">
+<meta name="theme-color" content="#272b70">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23ff5a3c'/%3E%3Cpath transform='translate(3 3) scale(.75)' fill='%23fff' d='M12 1.6c2.1 0 3.8 1.7 3.8 3.8 0 1.2-.6 2.3-1.5 3 3.4.5 7.4 1.6 7.4 3.8 0 1.4-2.4 1.9-4.6 1.9l3 6.4c.3.7-.2 1.5-1 1.5h-4.4L12 17.3 9.3 22H4.9c-.8 0-1.3-.8-1-1.5l3-6.4c-2.2 0-4.6-.5-4.6-1.9 0-2.2 4-3.3 7.4-3.8-.9-.7-1.5-1.8-1.5-3 0-2.1 1.7-3.8 3.8-3.8z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600&family=Mitr:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#"><span id="brandMark" class="brand-mark"></span><span data-site-name>โต๊ะบอร์ดเกม</span></a>
+    <button id="meBtn" class="me" type="button">ตั้งชื่อเล่น</button>
+  </div>
+</header>
+<div id="demo" class="demo" hidden>
+  <p class="wrap">โหมดทดสอบ: ยังไม่ได้เชื่อม Firebase ห้องจะอยู่แค่ในเบราว์เซอร์นี้ ลองเปิดหลายแท็บ หรือกด "เพิ่มผู้เล่นทดสอบ" ในห้อง</p>
+</div>
+<main id="app"><p class="wrap msg">กำลังโหลด…</p></main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span><span data-site-name>โต๊ะบอร์ดเกม</span> · ทำไว้เล่นกับเพื่อน</span>
+    <span id="mode"></span>
+  </div>
+</footer>
+<div id="modal"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
