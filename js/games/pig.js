@@ -1,5 +1,6 @@
 // เกมตัวอย่าง "ลุ้นเต๋า" (ดัดแปลงจากเกมพื้นบ้าน Pig) สำหรับ 2–6 คน
 // ไว้ทดสอบระบบห้องตอนเล่นหลายคน ลบทิ้งหรือแก้ได้ตามใจ
+import { sfx } from '../sfx.js';
 
 const TARGET = 50;
 
@@ -170,12 +171,14 @@ export default {
       h('div', { class: 'pig-center' }, h('div', { class: 'pig-stage' }, die), say, h('div', { class: 'pig-pot' }, 'แต้มรอบนี้', pot), rolls, actions)));
 
     if (rolled) {
+      sfx.play('dice');
       fx.rollDie(die, s.last.value).then(() => {
         if (!say.isConnected) return;
         say.classList.remove('rolling');
         say.textContent = sayFor(s, players);
         fx.pop(say, { from: 0.7 });
         if (bust) {
+          sfx.play('bust');
           say.classList.add('bust');
           fx.shake(say, { px: 7 });
           fx.shake(el, { px: 11, duration: 520 });
@@ -193,7 +196,7 @@ export default {
           fx.bump(pot, { scale: 1.4 });
           rolls.insertAdjacentHTML('beforeend', miniDie(s.last.value));
           fx.pop(rolls.lastElementChild, { from: 0.2 });
-          if (s.last.value === 6) fx.burstFrom(die, { count: 20, colors: ['#ffc93c', '#ffffff', '#ff5a3c'] });
+          if (s.last.value === 6) { sfx.play('sparkle'); fx.burstFrom(die, { count: 20, colors: ['#ffc93c', '#ffffff', '#ff5a3c'] }); } else sfx.play('pop');
         }
         rollBtn.disabled = !myTurn;
         holdBtn.disabled = !myTurn || s.pot === 0;
@@ -212,6 +215,7 @@ export default {
       nums[i].textContent = String(was);
       ctx.after(() => {
         fx.countUp(pot, prev.pot, 0, { duration: 300 });
+        sfx.play('coins');
         fx.flyTo(pot, nums[i], h('span', { class: 'pig-chip' }, '+' + s.last.held), { duration: 680 }).then(() => {
           fx.countUp(nums[i], was, s.scores[i], { duration: 420 });
           fx.bump(nums[i], { scale: 1.5 });

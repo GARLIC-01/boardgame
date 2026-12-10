@@ -1,6 +1,7 @@
 // เกม "สลัดไพ่" ไพ่จับคู่ผักหรือตัวเลข ใครทิ้งไพ่หมดมือก่อนชนะ (2–10 คน)
 // แนวเดียวกับเกมไพ่ทิ้งให้หมดมือทั่วไป แต่ชื่อ ไพ่พิเศษ กติกาเสริม และหน้าไพ่คิดขึ้นใหม่ทั้งหมด
 // ไพ่ในมือคนอื่นถูกซ่อนด้วย view() คนในห้องเห็นแค่จำนวนใบ
+import { sfx } from '../sfx.js';
 
 // ---------- ไพ่ ----------
 // รหัสไพ่: ตัวแรกคือผัก ตัวที่สองคือหน้าไพ่ เช่น t5 = มะเขือเทศ 5, gs = แตงกวา งีบ
@@ -550,11 +551,14 @@ export default {
         const from = e.seat === me && launch && launch.card === e.card ? launch.rect : badges.get(e.seat) || deck;
         launch = null;
         topEl.style.visibility = 'hidden';
+        sfx.play('card');
         fx.flyTo(from, topEl, card(e.card, { cls: 'sl-fly', pick: e.suit }), { duration: FLY, arc: -70 }).then(() => {
           if (!topEl.isConnected) return;
           topEl.style.visibility = '';
           fx.pop(topEl, { from: 0.82 });
           const f = faceOf(e.card);
+          sfx.play(f === 'd' ? 'spicy' : f === 'w' || f === 'x' ? 'magic' : f === 's' || f === 'r' ? 'zap' : 'pop');
+          if (e.one) setTimeout(() => sfx.play('alert'), 260);
           if (f === 's') bubble(e.skip, 'หลับ zZ');
           if (f === 'r') fx.animate(dirChip.querySelector('svg'), [{ rotate: '0deg' }, { rotate: (s.dir > 0 ? 360 : -360) + 'deg' }], { duration: 650, easing: fx.ease.out });
           if (f === 'd') {
@@ -575,13 +579,14 @@ export default {
           const to = mineNew[k] || target(e.seat);
           setTimeout(() => {
             if (!deck.isConnected) return;
+            sfx.play('draw');
             fx.flyTo(deck, to, back('sl-fly'), { duration: FLY, arc: -60 }).then(() => {
               if (!to.isConnected) return;
               if (mineNew[k]) { to.style.visibility = ''; fx.pop(to, { from: 0.6 }); } else fx.bump(to, { scale: 1.12 });
             });
           }, k * 110);
         }
-        if (e.type === 'take') { fx.shake(say, { px: 5 }); if (e.seat === me) fx.haptic([30, 40, 30]); }
+        if (e.type === 'take') { sfx.play('error'); fx.shake(say, { px: 5 }); if (e.seat === me) fx.haptic([30, 40, 30]); }
       }
     });
   },

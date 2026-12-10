@@ -7,6 +7,7 @@ import {
   h, clear, toast, openModal, closeModal, confirmBox, copyText, meeple, crown, brandMark, tableArt, seatColors,
 } from './ui.js';
 import * as fx from './fx.js';
+import { sfx } from './sfx.js';
 
 const app = document.getElementById('app');
 const me = { uid: null, name: '' };
@@ -65,6 +66,7 @@ async function start(saved) {
   document.getElementById('mode').textContent = net.mode === 'local'
     ? 'โหมดทดสอบ (ยังไม่ได้เชื่อม Firebase)' : 'ออนไลน์ผ่าน Firebase';
   document.getElementById('meBtn').addEventListener('click', () => askName());
+  setupSound();
   renderMe();
   window.addEventListener('pointerdown', e => { lastPoint = { x: e.clientX, y: e.clientY, t: performance.now() }; }, { capture: true, passive: true });
   document.addEventListener('click', burstOnClick, true);
@@ -118,6 +120,34 @@ function closeRoom() {
 }
 
 // ประกายเล็ก ๆ ตอนกดปุ่มสำคัญ (ปุ่มที่มี data-burst)
+// ปุ่มเสียงที่หัวเว็บ: วนระหว่าง เอฟเฟกต์+เพลง → เอฟเฟกต์อย่างเดียว → ปิด
+function setupSound() {
+  const SOUND_ICON = {
+    all: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.6 6a8.6 8.6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    sfx: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    off: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  };
+  const SOUND_TEXT = { all: 'เสียงเอฟเฟกต์และเพลงประกอบ', sfx: 'เสียงเอฟเฟกต์อย่างเดียว', off: 'ปิดเสียง' };
+  const btn = document.getElementById('soundBtn');
+  if (!btn) return;
+  const paint = mode => {
+    btn.innerHTML = SOUND_ICON[mode];
+    btn.setAttribute('aria-label', 'เสียง: ' + SOUND_TEXT[mode] + ' (กดเพื่อเปลี่ยน)');
+    btn.title = SOUND_TEXT[mode];
+  };
+  paint(sfx.mode);
+  btn.addEventListener('click', () => {
+    const mode = sfx.next();
+    paint(mode);
+    toast(SOUND_TEXT[mode]);
+  });
+  // เสียงคลิกเบา ๆ ทุกปุ่ม
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('button, a.btn');
+    if (b && !b.disabled && b.id !== 'soundBtn') sfx.play('click');
+  }, true);
+}
+
 function burstOnClick(e) {
   const b = e.target && e.target.closest ? e.target.closest('[data-burst]') : null;
   if (!b || b.disabled) return;
@@ -189,6 +219,7 @@ function remember(code, gameId) {
 
 // ---------- หน้าแรก ----------
 function showHome() {
+  sfx.music(null);
   closeRoom();
   document.title = siteName;
   clear(app);
@@ -521,6 +552,10 @@ function draw() {
   if (!g) { renderProblem('ไม่รู้จักเกมในห้องนี้', 'เว็บนี้ไม่มีเกม "' + r.gameId + '" แล้ว'); cur.markReady(); return; }
   document.title = `${g.name} · ห้อง ${cur.code} · ${siteName}`;
   const first = !cur.drawn;
+  sfx.music(r.status === 'playing' ? g.id : null);
+  const count = Object.keys(r.players || {}).length;
+  if (!first && r.status === 'lobby' && cur.lastCount != null && count > cur.lastCount) sfx.play('join');
+  cur.lastCount = count;
   const before = first ? null : fx.snapshot(app);
   afterQueue = [];
   const info = { status: r.status, round: r.round || 1, myTurn: false, turnKey: '', statusText: '', players: [], result: null };
@@ -873,6 +908,7 @@ function roomEffects(first, info) {
 
 function yourTurn() {
   fx.haptic(35);
+  sfx.play('turn');
   const pill = app.querySelector('.status.go');
   if (!pill) return;
   fx.animate(pill, [{ transform: 'scale(.3) rotate(-10deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: fx.ease.wobbly.duration, easing: fx.ease.wobbly.easing });
@@ -881,7 +917,7 @@ function yourTurn() {
 
 // นับถอยหลังตอนเริ่มเกม 3 2 1 เริ่ม!
 function countdown(then) {
-  if (fx.reduced()) { if (then) then(); return; }
+  if (fx.reduced()) { sfx.play('start'); if (then) then(); return; }
   document.querySelectorAll('.countdown').forEach(n => n.remove());
   const ov = h('div', { class: 'countdown', 'aria-hidden': 'true' });
   document.body.append(ov);
@@ -890,6 +926,7 @@ function countdown(then) {
   const STEP = 430;
   steps.forEach(([text, color], i) => setTimeout(() => {
     const lastOne = i === steps.length - 1;
+    sfx.play(lastOne ? 'start' : 'tick');
     const ring = h('span', { class: 'cd-ring', style: { borderColor: color } });
     const num = h('span', { class: 'cd-num' + (lastOne ? ' word' : ''), style: { color } }, text);
     ov.append(ring, num);
@@ -913,6 +950,7 @@ function countdown(then) {
 function celebrate(info) {
   const winners = ((info.result && info.result.winners) || []).map(i => info.players[i]).filter(Boolean);
   const felt = app.querySelector('.game-felt');
+  sfx.play(winners.some(p => p.uid === me.uid) ? 'win' : 'finish');
   if (!winners.length) { if (felt) fx.shake(felt, { px: 5 }); return; }
   const colors = [...new Set(winners.map(p => p.color).concat(['#ffc93c', '#ffffff', '#ff5a3c', '#3a86ff']))];
   fx.cannons({ colors, count: 85 });

@@ -1,4 +1,5 @@
 // เกมตัวอย่าง "XO" สำหรับ 2 คน ไว้ดูวิธีทำเกมแบบมีกระดาน
+import { sfx } from '../sfx.js';
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
 
@@ -125,7 +126,8 @@ export default {
     el.append(h('div', { class: 'xo' }, legend, grid));
 
     // ตอนลงหมาก: ช่องเด้งรับ
-    fresh.forEach((f, i) => { if (f) fx.bump(cells[i], { scale: 1.08 }); });
+    fresh.forEach((f, i) => { if (f) { sfx.play('place'); fx.bump(cells[i], { scale: 1.08 }); } });
+    if (justEnded && winLine) setTimeout(() => sfx.play('line'), 260);
 
     // เส้นชนะ: ลากผ่านกลาง 3 ช่องหลังกระดานขึ้นจอ
     if (winLine) {

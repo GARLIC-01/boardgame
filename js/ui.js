@@ -1,4 +1,5 @@
 // ชิ้นส่วนหน้าจอที่ใช้ร่วมกันทั้งเว็บ (เพิ่มเกมใหม่ไม่ต้องแก้ไฟล์นี้)
+import { sfx } from './sfx.js';
 
 // สีประจำที่นั่ง: ผู้เล่นคนที่ 1 สีแดง คนที่ 2 สีน้ำเงิน ไปเรื่อย ๆ (ห้องหนึ่งมีได้ 10 คน)
 export const seatColors = ['#ff5a3c', '#3a86ff', '#ffc93c', '#22b07d', '#9b5de5', '#ff7eb6', '#14b8c4', '#8a8fa8', '#f3eee0', '#a8643b'];
@@ -94,6 +95,7 @@ let toastTimer = 0;
 export function toast(msg) {
   const t = document.getElementById('toast');
   if (!t) return;
+  sfx.play('toast');
   const again = t.classList.contains('show');
   t.textContent = msg;
   t.classList.add('show');

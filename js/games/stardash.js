@@ -2,6 +2,7 @@
 // แนวเดียวกับเกมเดินตามเต๋าแบบบันไดงู แต่กติกา ชื่อ และภาพคิดขึ้นใหม่ทั้งหมด:
 //   จรวดพาพุ่งขึ้น หลุมดำดูดร่วงลง ดาวตกให้ทอยซ้ำ อุกกาบาตทำให้ข้ามตา ประตูมิติสลับที่กับคนข้างหน้า
 // ทั้งกติกา (setup / turn / move / result) และหน้าจอ (render) อยู่ในไฟล์นี้ไฟล์เดียว
+import { sfx } from '../sfx.js';
 
 const END = 64;    // ช่องสุดท้าย "ดาวบ้าน"
 const N = 8;       // กระดาน 8×8 เดินซิกแซกจากล่างซ้ายขึ้นไปบน
@@ -251,6 +252,7 @@ function animateMove(board, e, prev, s, tl, fx, mine) {
     const c = center(e.from + k);
     add(t + HOP / 2, (x + c.x) / 2, (y + c.y) / 2 - 3.4, hop * 1.22, 0, DOWN);
     add(t + HOP, c.x, c.y, hop, 0, UP);
+    later(t + HOP, () => sfx.play('hop'));
     x = c.x; y = c.y; t += HOP;
   }
   const tok = toks[i];
@@ -262,7 +264,7 @@ function animateMove(board, e, prev, s, tl, fx, mine) {
       const p = onArc(k, eased);
       add(t + tl.special * 0.92 * q, p.x / 8, p.y / 8, hop * (1 + 0.6 * Math.sin(Math.PI * q)));
     }
-    later(t, () => { fx.burstFrom(tok, { count: 18, colors: ['#ff5a3c', '#ffc93c', '#ff8a3c', '#ffffff'], speed: 0.9 }); if (mine) fx.haptic(30); });
+    later(t, () => { sfx.play('whoosh'); fx.burstFrom(tok, { count: 18, colors: ['#ff5a3c', '#ffc93c', '#ff8a3c', '#ffffff'], speed: 0.9 }); if (mine) fx.haptic(30); });
     later(t + tl.special * 0.92, () => fx.burstFrom(tok, { count: 20, colors: ['#ffc93c', '#ffffff', '#3a86ff'] }));
   } else if (e.kind === 'hole') {
     add(t + 700, x, y, 0.02, 900, 'cubic-bezier(.5,0,.9,.6)');
@@ -270,6 +272,7 @@ function animateMove(board, e, prev, s, tl, fx, mine) {
     add(t + 720, c.x, c.y, 0.02, 0, 'cubic-bezier(.2,1.5,.5,1)');
     add(t + 1000, c.x, c.y, hop * 1.3, 0);
     add(t + tl.special, c.x, c.y, hop, 0);
+    later(t + 120, () => sfx.play('fall'));
     later(t + 650, () => { fx.shake(board, { px: 5, duration: 420 }); if (mine) fx.haptic([30, 40, 30]); });
     later(t + 760, () => fx.burstFrom(tok, { count: 14, colors: ['#9b5de5', '#c9a8ff', '#ffffff'], speed: 0.7 }));
   } else if (e.kind === 'warp' && e.with != null) {
@@ -289,14 +292,14 @@ function animateMove(board, e, prev, s, tl, fx, mine) {
       { t: t + 760, x: back.x, y: back.y, sc: (solo / fin[j].s) * 1.25 },
       { t: tl.total, x: fin[j].x, y: fin[j].y, sc: 1 },
     ], tl.total);
-    later(t, () => { fx.burstFrom(tok, { count: 12, colors: ['#14b8c4', '#bff6ff', '#ffffff'], speed: 0.7 }); fx.burstFrom(toks[j], { count: 12, colors: ['#14b8c4', '#bff6ff', '#ffffff'], speed: 0.7 }); });
+    later(t, () => { sfx.play('zap'); fx.burstFrom(tok, { count: 12, colors: ['#14b8c4', '#bff6ff', '#ffffff'], speed: 0.7 }); fx.burstFrom(toks[j], { count: 12, colors: ['#14b8c4', '#bff6ff', '#ffffff'], speed: 0.7 }); });
   } else if (e.kind === 'meteor') {
     [1.3, -1.1, 0.8, -0.5, 0.2].forEach((d, k) => add(t + 90 * (k + 1), x + d, y, hop, 0));
-    later(t, () => { fx.shake(board, { px: 7, duration: 480 }); fx.burstFrom(tok, { count: 14, colors: ['#8a8fa8', '#ff8a3c', '#ffc93c'], speed: 0.8 }); if (mine) fx.haptic([40, 30, 40]); });
+    later(t, () => { sfx.play('thud'); fx.shake(board, { px: 7, duration: 480 }); fx.burstFrom(tok, { count: 14, colors: ['#8a8fa8', '#ff8a3c', '#ffc93c'], speed: 0.8 }); if (mine) fx.haptic([40, 30, 40]); });
   } else if (e.kind === 'star') {
     add(t + 240, x, y - 4, hop * 1.4, 0, DOWN);
     add(t + 480, x, y, hop, 0);
-    later(t, () => fx.burstFrom(tok, { count: 22, colors: ['#ffc93c', '#ffe7a3', '#ffffff'], speed: 1.1 }));
+    later(t, () => { sfx.play('sparkle'); fx.burstFrom(tok, { count: 22, colors: ['#ffc93c', '#ffe7a3', '#ffffff'], speed: 1.1 }); });
   }
   if (e.win) later(t, () => fx.burstFrom(tok, { count: 30, colors: ['#22b07d', '#ffc93c', '#ffffff', '#ff5a3c'], speed: 1.3 }));
   add(tl.total, fin[i].x, fin[i].y, 1, 0);
@@ -529,7 +532,7 @@ export default {
     if (tl) animateMove(board, e, prev, s, tl, fx, e.seat === ctx.seat);
 
     const die = ctx.keep('die', () => fx.makeDie({ size: 66 }));
-    if (e) fx.rollDie(die, e.roll);
+    if (e) { sfx.play('dice'); fx.rollDie(die, e.roll); }
     else if (!busy) fx.setDie(die, s.last ? s.last.roll : null);
 
     const say = h('p', { class: 'sd-say', role: 'status' });
