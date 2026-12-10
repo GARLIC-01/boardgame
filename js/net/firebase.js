@@ -3,8 +3,10 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {
-  getDatabase, ref, onValue, runTransaction, set, remove, onDisconnect,
+  getDatabase, ref, onValue, runTransaction, set, remove, onDisconnect, push, get, update, query, orderByChild, limitToFirst,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
+
+const CHAT_KEEP = 150;
 
 function authMessage(e) {
   const code = (e && e.code) || '';
@@ -64,6 +66,19 @@ export async function createFirebaseNet(config) {
     async tx(code, fn) {
       const res = await runTransaction(ref(db, 'rooms/' + code), fn, { applyLocally: false });
       return { committed: res.committed, room: res.snapshot.val() };
+    },
+    // แชท: เขียนทีละข้อความ ไม่ต้องล็อกทั้งห้อง ถ้าเกินที่เก็บไว้จะลบข้อความเก่าสุดทิ้ง
+    async sendChat(code, msg) {
+      const box = ref(db, `rooms/${code}/chat`);
+      await set(push(box), msg);
+      const all = await get(box);
+      const n = all.exists() ? Object.keys(all.val()).length : 0;
+      if (n > CHAT_KEEP + 20) {
+        const old = await get(query(box, orderByChild('ts'), limitToFirst(n - CHAT_KEEP)));
+        const drop = {};
+        old.forEach(c => { drop[c.key] = null; });
+        await update(box, drop);
+      }
     },
     // บอกคนอื่นว่าเราเปิดห้องนี้อยู่ ถ้าเน็ตหลุดหรือปิดแท็บ Firebase จะลบให้เอง
     async goOnline(code, id) {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as E from '../js/games/last-age/engine.js';
 import * as N from '../js/games/last-age/narrator.js';
 import game from '../js/games/lastage.js';
-import { TRIBES, ROUNDS, SCORE } from '../js/games/last-age/rules.js';
+import { TRIBES, ROUNDS, SCORE, ROUND_SECONDS, TUTORIAL_SECONDS } from '../js/games/last-age/rules.js';
 import { portrait } from '../js/games/last-age/art-herald.js';
 
 const BAD = /undefined|NaN|\[object|null/;
@@ -18,7 +18,7 @@ function playAll(seed = 3, everyRound = () => {}) {
     for (const k of Object.keys(g.players)) {
       const p = g.players[k];
       if (p.hand[0]) g = E.placeOrder(g, k, { type: 'action', card: p.hand[0] });
-      for (const o of [{ type: 'expedition' }, { type: 'fortify' }, { type: 'research' }, { type: 'envoy' }]) {
+      for (const o of [{ type: 'recruit' }, { type: 'fortify' }, { type: 'research' }, { type: 'envoy' }]) {
         if (E.validate(g, k, o).ok) g = E.placeOrder(g, k, o);
       }
     }
@@ -130,8 +130,8 @@ test('ข้อความอ่านออกเสียงรวมคำ�
   assert.ok(text.includes(N.MESSENGERS[g.players.s0.tribe].name));
 });
 
-test('รอบแรกได้เวลาเพิ่ม 5 นาทีสำหรับบทสอน', () => {
+test('รอบแรกได้เวลาเพิ่มสำหรับบทสอน', () => {
   const before = Date.now();
   const s = game.setup({ players: [{ name: 'A' }, { name: 'B' }], random: Math.random });
-  assert.ok(s.deadline >= before + (600 + 300) * 1000 - 50);
+  assert.ok(s.deadline >= before + (ROUND_SECONDS + TUTORIAL_SECONDS) * 1000 - 50);
 });

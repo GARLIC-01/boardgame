@@ -90,7 +90,7 @@ test('เล่นครบ 12 รอบแล้วเกมจบ มีผู
   assert.equal(game.result(s), null);
   for (let r = 0; r < ROUNDS; r++) {
     for (let seat = 0; seat < 4; seat++) {
-      for (const mv of [{ type: 'expedition' }, { type: 'fortify' }]) {
+      for (const mv of [{ type: 'recruit' }, { type: 'fortify' }]) {
         try { s = play(s, seat, mv); } catch { /* ของไม่พอ ข้ามไป */ }
       }
       s = play(s, seat, { type: 'ready' });

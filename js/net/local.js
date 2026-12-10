@@ -90,6 +90,16 @@ export function createLocalNet(saved) {
       write(code, next);
       return { committed: true, room: next };
     },
+    async sendChat(code, msg) {
+      const r = read(code);
+      if (!r || !r.gameId) throw new Error('ไม่พบห้องนี้');
+      r.chat = r.chat || {};
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+      r.chat[id] = msg;
+      const ids = Object.keys(r.chat).sort((x, y) => r.chat[x].ts - r.chat[y].ts);
+      for (const old of ids.slice(0, Math.max(0, ids.length - 150))) delete r.chat[old];
+      write(code, r);
+    },
     async goOnline(code, id) {
       presence = { code, uid: id };
       setOnline(code, id, true);

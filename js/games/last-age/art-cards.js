@@ -276,7 +276,7 @@ export function techCard(id, fresh = false) {
 export function describeAction(effect = {}) {
   const parts = [];
   if (effect.gain) parts.push(`ได้ทันที ${Object.entries(effect.gain).map(([r, n]) => `${RESOURCE_LABELS[r]} +${n}`).join(' ')}`);
-  if (effect.ap) parts.push(`AP +${effect.ap} ในรอบนี้`);
+  if (effect.ap) parts.push(`แอ็กชัน +${effect.ap} ในรอบนี้`);
   if (effect.temp) parts.push(`เฉพาะรอบนี้: ${describePerks(effect.temp)}`);
   return parts.join(' · ');
 }
@@ -289,7 +289,7 @@ export function actionCard(id, { fresh = false, played = false, button = '' } = 
     art: actionArt(id),
     name: c.name,
     th: c.th,
-    text: `<p>${describeAction(c.effect)}</p><p class="la-tc-flavor">เล่นได้รอบละ 1 ใบ ไม่ใช้ AP</p>${button}`,
+    text: `<p>${describeAction(c.effect)}</p><p class="la-tc-flavor">เล่นได้รอบละ 1 ใบ ไม่ใช้แอ็กชัน</p>${button}`,
     extra: (fresh ? ' fresh' : '') + (played ? ' played' : ''),
     attrs: ` data-card="${id}"`,
   });

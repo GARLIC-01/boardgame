@@ -2,7 +2,8 @@
 // ใช้: node tests/balance-sim.mjs [จำนวนเกม] [--seed 1000] [--trace] [--quick] [--no-cards] [--fixed builder]
 // ลองค่าความสามารถเผ่าแบบไม่แก้ไฟล์: PERKS='{"sylvan":{"income":{"food":2}}}' node tests/balance-sim.mjs
 import * as E from '../js/games/last-age/engine.js';
-import { TRIBES, RESOURCES, BUILDINGS, BUILDING_TYPES, MAX_LEVEL, MARKET, EXPEDITION, SCORE, ACTIONS } from '../js/games/last-age/rules.js';
+import { TRIBES, RESOURCES, BUILDINGS, BUILDING_TYPES, MAX_LEVEL, MARKET, EXPEDITION, SCORE, ACTIONS, ARMY, CORE } from '../js/games/last-age/rules.js';
+import { withIndex, distance, TERRAIN } from '../js/games/last-age/map.js';
 import { EVENT_BY_ID, mulberry32 } from '../js/games/last-age/cards.js';
 
 Error.stackTraceLimit = 0;
@@ -17,6 +18,7 @@ const SEED = Number(flag('--seed') || 1000);
 const TRACE = args.includes('--trace');
 const QUICK = args.includes('--quick');
 const NO_CARDS = args.includes('--no-cards');
+const NO_MAP = args.includes('--no-map');
 
 if (process.env.SCORES) {
   const over = JSON.parse(process.env.SCORES);
@@ -38,7 +40,8 @@ const PROFILES = {
   scholar: { technology: 1.6 },
   envoy: { diplomacy: 1.6 },
   warlord: { military: 1.6 },
-  explorer: { quests: 1.6 },
+  explorer: { quests: 1.6, territory: 1.2 },
+  conqueror: { territory: 1.6, military: 1.2 },
   merchant: { economy: 1.6 },
 };
 const PROFILE_NAMES = Object.keys(PROFILES);
@@ -72,10 +75,93 @@ function scoringActions(ctx) {
   if (p.deck.length) out.push({ order: { type: 'research' }, value: gain('technology', SCORE.technology.perTech) + left * TECH_V });
   out.push({ order: { type: 'envoy' }, value: gain('diplomacy', SCORE.diplomacy.perEnvoy) });
   out.push({ order: { type: 'fortify' }, value: gain('military', SCORE.military.perFort + m.fortifyBonus) });
-  out.push({
-    order: { type: 'expedition' },
-    value: E.expeditionChance(p) * gain('quests', SCORE.quests.perRelic) + EXPEDITION.findChance * EXPEDITION.findAmount * BASE_V,
+  return out;
+}
+
+// ---------- บอทบนกระดาน ----------
+const WIN = {};
+// โอกาสที่ a + ลูกเต๋า ชนะ b + ลูกเต๋า (เสมอถือว่าฝ่ายรับชนะ)
+const winChance = (a, b) => {
+  const k = a - b;
+  if (WIN[k] === undefined) {
+    let n = 0;
+    for (let x = 1; x <= 6; x++) for (let y = 1; y <= 6; y++) if (a + x > b + y) n += 1;
+    WIN[k] = n / 36;
+  }
+  return WIN[k];
+};
+
+function tileValue(ctx, t, VP) {
+  const { g, seat, p, gain, left } = ctx;
+  if (t.t === 'core' || (t.open && !TERRAIN[t.t].pass)) return 0;
+  const land = gain('territory', SCORE.territory.perTile);
+  if (!t.open) return 0.45 * (land + 0.5 * (left - 1) * BASE_V * PROD_DISCOUNT);
+  const yieldV = Object.entries(TERRAIN[t.t].yields).reduce((sum, [r, n]) => sum + n * VP[r], 0) * (left - 1) * PROD_DISCOUNT;
+  let v = 0;
+  if (t.owner === seat) v = 0;
+  else if (!t.owner) v = t.t === 'capital' ? 0 : land + yieldV;
+  else {
+    const o = g.players[t.owner];
+    const def = (t.t === 'capital' ? ARMY.capitalDefense : ARMY.landDefense) + Math.floor((o.forts || 0) / 2);
+    v = t.t === 'capital' ? winChance(1, def) * ARMY.raid * BASE_V * 1.5 : winChance(1, def) * (land + yieldV);
+  }
+  const noCore = !(g.coreBy || []).length;
+  if (t.t === 'ruins' && t.loot) {
+    const relicBonus = noCore && p.relics < CORE.relics ? gain('worldCore', SCORE.worldCore.cap) / CORE.relics * 0.5 : 0;
+    v += Math.min(1, E.expeditionChance(p) * 1.6) * (gain('quests', SCORE.quests.perRelic) + relicBonus);
+  }
+  if (t.t === 'sanctum' && noCore && p.relics >= CORE.relics - 1) v += gain('worldCore', SCORE.worldCore.cap) * (p.relics >= CORE.relics ? 0.8 : 0.25);
+  // มีทหารศัตรูยืนอยู่: ต้องรบก่อน
+  const foes = (g.armies || []).filter(a => a.tile === t.id && a.seat !== seat).length;
+  if (foes) v *= winChance(1, foes + (t.owner && t.owner !== seat ? ARMY.landDefense : 0));
+  return v;
+}
+
+// มูลค่าช่อง + แรงดึงไปหาช่องมีค่าที่อยู่ไกลออกไป คำนวณครั้งเดียวต่อเผ่าต่อรอบ
+const PULL = new Map();
+function mapValues(ctx, VP) {
+  const { g, seat } = ctx;
+  const keyOf = `${g.rng0 || 0}:${g.round}:${seat}`;
+  if (PULL.has(keyOf)) return PULL.get(keyOf);
+  const map = withIndex(g.map);
+  const vals = map.tiles.map(t => tileValue(ctx, t, VP));
+  const pull = map.tiles.map(t => {
+    let best = 0;
+    for (const u of map.tiles) {
+      if (u.id === t.id || vals[u.id] <= 0) continue;
+      const d = distance(u, t);
+      if (d <= 5) best = Math.max(best, vals[u.id] * 0.55 ** d);
+    }
+    return best;
   });
+  const out = { vals, pull };
+  if (PULL.size > 2000) PULL.clear();
+  PULL.set(keyOf, out);
+  return out;
+}
+
+function mapCandidates(ctx, VP) {
+  const { g, seat, p, left, room } = ctx;
+  if (!g.map || NO_MAP) return [];
+  const map = withIndex(g.map);
+  const { vals, pull } = mapValues(ctx, VP);
+  const out = [];
+  const mine = E.armiesOf(g, seat);
+  const taken = new Set(p.marches.map(mv => mv.path[mv.path.length - 1]));
+  for (const a of mine) {
+    if (p.marches.some(mv => mv.army === a.id)) continue;
+    const here = map.tiles[a.tile];
+    const stay = (here.t === 'ruins' && here.loot) || (here.t === 'sanctum' && p.relics >= CORE.relics - 1) ? vals[here.id] + 0.5 : 0;
+    let best = null;
+    for (const [id, path] of E.reachable(g, a)) {
+      if (taken.has(id) || mine.some(o => o.tile === id)) continue;
+      const v = vals[id] + 0.8 * pull[id];
+      if (!best || v > best.v) best = { id, path, v };
+    }
+    if (best && best.v > stay + 0.15) out.push({ order: { type: 'march', army: a.id, path: best.path }, value: best.v - stay });
+  }
+  if (mine.length < E.maxArmies(p) && left >= 3) out.push({ order: { type: 'recruit' }, value: room('territory') > 0 ? 0.9 + 0.12 * left : 0.3 });
+  if (E.quote(g, seat, { type: 'awaken' }).ok) out.push({ order: { type: 'awaken' }, value: ctx.gain('worldCore', SCORE.worldCore.cap) });
   return out;
 }
 
@@ -112,7 +198,7 @@ function productionValues(ctx) {
 function candidates(ctx) {
   const { p, m, gain, left } = ctx;
   const VP = productionValues(ctx);
-  const list = scoringActions(ctx);
+  const list = [...scoringActions(ctx), ...mapCandidates(ctx, VP)];
   const empty = p.slots.findIndex(s => !s);
   if (empty >= 0) {
     for (const b of BUILDING_TYPES) {
@@ -232,7 +318,7 @@ function chooseAction(g, seat, prof) {
   let best = null;
   for (const card of new Set(p.hand)) {
     // สำเนาเฉพาะเผ่าตัวเอง เผ่าอื่นไม่ถูกแตะ จึงใช้ของเดิมร่วมกันได้
-    const copy = { ...g, log: [], ready: { ...g.ready }, players: { ...g.players, [seat]: structuredClone(p) } };
+    const copy = { ...g, log: [], ready: { ...g.ready }, armies: g.armies.map(a => ({ ...a })), players: { ...g.players, [seat]: structuredClone(p) } };
     E.applyOrder(copy, seat, { type: 'action', card });
     greedy(copy, seat, prof);
     const value = stateValue(copy, seat, base);
@@ -266,12 +352,13 @@ function greedy(g, seat, prof, trace) {
     if (!best || best.net <= MIN_NET) break;
     for (const t of best.trades) E.applyOrder(g, seat, { type: 'trade', ...t });
     E.applyOrder(g, seat, best.order);
-    if (trace) trace.push(`R${g.round} ${g.players[seat].tribe}: ${best.order.type}${best.order.building ? ' ' + best.order.building : ''}${best.trades.length ? ` (แลก ${best.trades.length})` : ''}`);
+    if (trace) trace.push(`R${g.round} ${g.players[seat].tribe}: ${best.order.type}${best.order.building ? ' ' + best.order.building : ''}${best.order.path ? ' → ' + TERRAIN[g.map.tiles[best.order.path.at(-1)].t].th : ''}${best.trades.length ? ` (แลก ${best.trades.length})` : ''}`);
   }
 }
 
 function playGame(seed, profileOf, trace) {
   const g = E.createGame(TRIBES.map((t, i) => ({ seat: `s${i}`, name: t.name, tribe: t.id })), { seed });
+  g.rng0 = seed;
   while (g.phase === 'plan') {
     for (const seat of Object.keys(g.players)) botTurn(g, seat, profileOf(g.players[seat].tribe), trace);
     E.advanceRound(g);
@@ -301,13 +388,13 @@ function tally(acc, st) {
 function print(label, acc, games, extra = {}) {
   const expected = 100 / TRIBES.length;
   console.log(`\n== ${label} (${games} เกม, คาดหวังเผ่าละ ${expected.toFixed(1)}%)`);
-  console.log('เผ่า        กลยุทธ์     ชนะ     คะแนน  เมือง เศรษฐ เทค  ทหาร ทูต  ภารกิจ');
+  console.log('เผ่า        กลยุทธ์     ชนะ     คะแนน  เมือง เศรษฐ เทค  ทหาร ทูต  ภารกิจ ดินแดน Core');
   const rates = [];
   for (const t of TRIBES) {
     const a = acc[t.id];
     const rate = (a.wins / games) * 100;
     rates.push(rate);
-    const cats = ['city', 'economy', 'technology', 'military', 'diplomacy', 'quests'].map(c => (a.cats[c] / games).toFixed(1).padStart(5)).join(' ');
+    const cats = ['city', 'economy', 'technology', 'military', 'diplomacy', 'quests', 'territory', 'worldCore'].map(c => (a.cats[c] / games).toFixed(1).padStart(5)).join(' ');
     console.log(`${t.name.padEnd(11)} ${(extra[t.id] || '-').padEnd(10)} ${rate.toFixed(1).padStart(5)}%  ${(a.total / games).toFixed(1).padStart(5)} ${cats}`);
   }
   const spread = Math.max(...rates) - Math.min(...rates);

@@ -6,7 +6,8 @@
 //   host: '<uid>',              เจ้าของห้อง
 //   status: 'lobby' | 'playing' | 'finished',
 //   round: 1,                   รอบที่เท่าไร
-//   players: { '<uid>': { name, joinedAt } },   สูงสุด 10 คน (PLAYER_CAP)
+//   players: { '<uid>': { name, joinedAt, ready } },   สูงสุด 10 คน (PLAYER_CAP) ready = กดพร้อมในห้องรอ
+//   chat: { '<id>': { uid, name, text, ts, ch, to } },   แชทในห้อง (ดู chat.js)
 //   online: { '<uid>': true },  ใครเปิดหน้าห้องอยู่ตอนนี้
 //   order: ['<uid>', ...],      ลำดับที่นั่งตอนเล่น
 //   game: { state: '<JSON>', result: '<JSON>', moves: 12 }
@@ -40,6 +41,19 @@ export function isHostLike(room, uid) {
   if (!room || !room.players || !room.players[uid]) return false;
   return room.host === uid || !room.players[room.host] || !isOnline(room, room.host);
 }
+
+// ใครพร้อมแล้วในห้องรอ (ผู้เล่นทดสอบพร้อมเสมอ เจ้าของห้องเป็นคนกดเริ่ม จึงไม่นับ)
+export function isReady(room, uid) {
+  const p = room && room.players && room.players[uid];
+  return !!(p && (p.ready || p.test));
+}
+
+export function readyCount(room) {
+  const others = sortedPlayers(room).filter(p => p.uid !== (room && room.host));
+  return { ready: others.filter(p => isReady(room, p.uid)).length, total: others.length, waiting: others.filter(p => !isReady(room, p.uid)) };
+}
+
+const clearReady = room => { for (const p of Object.values(room.players || {})) delete p.ready; };
 
 export function playersText(g) {
   return g.minPlayers === g.maxPlayers ? `${g.minPlayers} คน` : `${g.minPlayers}–${g.maxPlayers} คน`;
@@ -85,6 +99,7 @@ export function createRoomApi(net, getGame) {
   function begin(room, g, order, uid) {
     const players = order.map(id => ({ id, name: room.players[id].name }));
     const state = g.setup({ players, random: Math.random });
+    clearReady(room);
     room.status = 'playing';
     room.order = order;
     room.host = uid;
@@ -184,6 +199,7 @@ export function createRoomApi(net, getGame) {
     if (room.status === 'lobby') return { noop: true };
     room.status = 'lobby';
     room.host = uid;
+    clearReady(room);
     delete room.game;
     delete room.order;
     return { room };
@@ -255,6 +271,17 @@ export function createRoomApi(net, getGame) {
     const count = Object.keys(room.players || {}).length;
     if (count > Math.min(g.maxPlayers, PLAYER_CAP)) return { error: `${g.name} เล่นได้สูงสุด ${g.maxPlayers} คน ตอนนี้ในห้องมี ${count} คน` };
     room.gameId = gameId;
+    clearReady(room); // เปลี่ยนเกมแล้วให้ทุกคนกดพร้อมใหม่
+    return { room };
+  });
+
+  // กดพร้อม / ยกเลิกพร้อม ในห้องรอ
+  const setReady = (code, uid, value) => update(code, room => {
+    const p = room.players && room.players[uid];
+    if (!p) return { error: 'คุณยังไม่ได้อยู่ในห้องนี้' };
+    if (room.status !== 'lobby') return { noop: true };
+    if (!!p.ready === !!value) return { noop: true };
+    if (value) p.ready = true; else delete p.ready;
     return { room };
   });
 
@@ -271,5 +298,5 @@ export function createRoomApi(net, getGame) {
     return { room };
   });
 
-  return { create, join, rename, leave, kick, start, restart, toLobby, move, autoPlay, claim, setGame, addTester };
+  return { create, join, rename, leave, kick, start, restart, toLobby, move, autoPlay, claim, setGame, setReady, addTester };
 }

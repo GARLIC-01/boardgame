@@ -1,20 +1,22 @@
 // THE LAST AGE: กติกาล้วน ไม่แตะ Firebase หรือ DOM
 // ฟังก์ชันที่ชื่อ placeOrder / resolveRound / setReady คืนสถานะใหม่โดยไม่แก้ของเดิม
 // applyOrder / advanceRound แก้สถานะในที่ เหมาะกับธุรกรรม Firebase และการจำลอง
+import { summarizeRound } from './chronicle.js';
 import {
   ROUNDS, PLAYERS, MIN_PLAYERS, AP_PER_ROUND, SLOTS, MAX_LEVEL, LOG_LIMIT, RESOURCES, START_RESOURCES, BASE_INCOME,
-  TRIBES, BUILDINGS, BUILDING_TYPES, MARKET, ACTIONS, EXPEDITION, SCORE,
+  TRIBES, BUILDINGS, BUILDING_TYPES, MARKET, ACTIONS, EXPEDITION, SCORE, ARMY, CORE, PACT, DEAL,
 } from './rules.js';
 import { TECH_CARDS, TECH_BY_ID, WORLD_EVENTS, EVENT_BY_ID, CHAPTERS, ACTION_CARDS, ACTION_BY_ID } from './cards.js';
+import { createMap, withIndex, neighbors, reveal, distance, TERRAIN } from './map.js';
 
 export const HAND_SIZE = 3;
 
 export const TRIBE_BY_ID = Object.fromEntries(TRIBES.map(t => [t.id, t]));
 
 const POINT_KEYS = ['technology', 'military', 'diplomacy', 'quests', 'worldCore'];
-const MAP_MODS = ['income', 'produce', 'buildDiscount', 'researchDiscount', 'envoyDiscount', 'fortifyDiscount', 'expeditionDiscount'];
+const MAP_MODS = ['income', 'produce', 'buildDiscount', 'researchDiscount', 'envoyDiscount', 'fortifyDiscount', 'expeditionDiscount', 'landBonus'];
 const NUM_MODS = ['expeditionBonus', 'fortifyBonus', 'extraTrades', 'focusIncome', 'eventShield'];
-const ORDER_FIELDS = ['type', 'building', 'slot', 'give', 'get', 'resource', 'choice', 'card'];
+const ORDER_FIELDS = ['type', 'building', 'slot', 'give', 'get', 'resource', 'choice', 'card', 'army', 'path', 'to', 'id', 'amount', 'want'];
 
 export class RuleError extends Error {
   constructor(code, message) {
@@ -103,8 +105,28 @@ export function normalize(state) {
     for (const k of ['hand', 'actionDeck', 'discard']) if (!Array.isArray(p[k])) p[k] = asList(p[k]);
     if (!p.temp || typeof p.temp !== 'object') p.temp = {};
     if (p.playedAction === undefined) p.playedAction = null;
+    if (!Array.isArray(p.marches)) p.marches = asList(p.marches);
+    for (const mv of p.marches) if (!Array.isArray(mv.path)) mv.path = asList(mv.path);
+    for (const k of ['forts', 'lands']) if (typeof p[k] !== 'number') p[k] = 0;
+    if (typeof p.awaken !== 'boolean') p.awaken = false;
   }
   if (!Array.isArray(state.eventDeck)) state.eventDeck = asList(state.eventDeck);
+  if (state.map) {
+    if (!Array.isArray(state.map.tiles)) state.map.tiles = asList(state.map.tiles);
+    for (const t of state.map.tiles) {
+      if (typeof t.open !== 'boolean') t.open = false;
+      if (t.owner === undefined) t.owner = null;
+    }
+    if (!state.map.capitals) state.map.capitals = {};
+    withIndex(state.map);
+  }
+  if (!Array.isArray(state.armies)) state.armies = asList(state.armies);
+  if (!Array.isArray(state.coreBy)) state.coreBy = asList(state.coreBy);
+  for (const k of ['offers', 'invites', 'pacts']) if (!Array.isArray(state[k])) state[k] = asList(state[k]);
+  for (const pact of state.pacts) if (!Array.isArray(pact.members)) pact.members = asList(pact.members);
+  if (typeof state.nextDeal !== 'number') state.nextDeal = 1;
+  if (!Array.isArray(state.chronicle)) state.chronicle = asList(state.chronicle);
+  for (const p of Object.values(state.players || {})) if (typeof p.traitor !== 'boolean') p.traitor = false;
   return state;
 }
 
@@ -154,9 +176,25 @@ export function createGame(players, { seed = 1 } = {}) {
       discard: [],
       playedAction: null,
       temp: {},
+      marches: [],
+      forts: 0,
+      lands: 0,
+      awaken: false,
+      traitor: false,
     };
     refillHand(state, state.players[p.seat]);
   });
+  // กระดานเดียวกันทุกเผ่า เมืองหลวงวางรอบวงตามลำดับที่นั่ง แต่ละเผ่าเริ่มด้วยทหารที่เมืองหลวง
+  state.map = createMap(players.map(p => p.seat), () => rand(state));
+  state.armies = [];
+  state.nextArmy = 1;
+  state.coreBy = [];
+  state.offers = [];
+  state.invites = [];
+  state.pacts = [];
+  state.nextDeal = 1;
+  state.chronicle = [];
+  for (const p of players) for (let i = 0; i < ARMY.start; i++) state.armies.push({ id: state.nextArmy++, seat: p.seat, tile: state.map.capitals[p.seat] });
   state.eventDeck = shuffle(state, WORLD_EVENTS.map(e => e.id));
   applyStory(state);
   state.event = drawEvent(state);
@@ -231,6 +269,61 @@ export function expeditionChance(player) {
   return Math.min(EXPEDITION.maxChance, EXPEDITION.chance + modifiers(player).expeditionBonus);
 }
 
+// ---------- ทหารบนกระดาน ----------
+export const armiesOf = (state, seat) => asList(state.armies).filter(a => a.seat === seat);
+export const maxArmies = player => Math.min(ARMY.max, ARMY.base + (player.forts || 0));
+export const armyById = (state, id) => asList(state.armies).find(a => a.id === id) || null;
+
+// ---------- การค้าและพันธมิตร ----------
+export const pactOf = (state, seat) => asList(state.pacts).find(pt => asList(pt.members).includes(seat)) || null;
+export const allied = (state, a, b) => a !== b && !!asList(state.pacts).find(pt => pt.members.includes(a) && pt.members.includes(b));
+const dealById = (list, id) => asList(list).find(x => x.id === id) || null;
+const validBundle = obj => {
+  if (!obj || typeof obj !== 'object') return false;
+  const entries = Object.entries(obj);
+  return entries.length > 0 && entries.every(([r, n]) => RESOURCES.includes(r) && Number.isInteger(n) && n >= 1 && n <= DEAL.maxAmount);
+};
+const refundOffer = (state, offer) => {
+  const p = state.players[offer.from];
+  if (p) pay(p.res, offer.give, +1);
+};
+
+// ทางเดินต้องต่อกันทีละช่อง ไม่เกินระยะ ผ่านช่องหมอกได้ (ถ้าข้างใต้เป็นทะเลสาบจะหยุดตอนเดินจริง)
+export function pathOk(state, army, path) {
+  const map = withIndex(state.map);
+  if (!army || !Array.isArray(path) || path.length < 1 || path.length > ARMY.move) return false;
+  let cur = map.tiles[army.tile];
+  for (const id of path) {
+    const t = map.tiles[id];
+    if (!t || distance(t, cur) !== 1 || t.t === 'core') return false;
+    if (t.open && !TERRAIN[t.t].pass) return false;
+    cur = t;
+  }
+  return true;
+}
+
+// ช่องที่กองนี้สั่งเดินไปได้ พร้อมเส้นทางสั้นสุด (ใช้ในหน้าจอเพื่อไฮไลต์)
+export function reachable(state, army) {
+  const map = withIndex(state.map);
+  const start = map.tiles[army.tile];
+  const out = new Map();
+  let frontier = [{ t: start, path: [] }];
+  for (let step = 0; step < ARMY.move; step++) {
+    const next = [];
+    for (const { t, path } of frontier) {
+      for (const n of neighbors(map, t)) {
+        if (n.id === start.id || out.has(n.id) || n.t === 'core' || (n.open && !TERRAIN[n.t].pass)) continue;
+        const p = [...path, n.id];
+        out.set(n.id, p);
+        // หมอกเดินต่อไม่ได้ในก้าวเดียวกัน เพราะยังไม่รู้ว่าข้างใต้คืออะไร
+        if (n.open) next.push({ t: n, path: p });
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
 // ตรวจว่าคำสั่งถูกรูปแบบและคำนวณราคา ยังไม่ดูว่ามีของพอหรือ AP พอ
 export function quote(state, seat, order) {
   normalize(state);
@@ -260,8 +353,75 @@ export function quote(state, seat, order) {
       return { ok: true, ap: 1, cost: discounted(ACTIONS.envoy.cost, m.envoyDiscount) };
     case 'fortify':
       return { ok: true, ap: 1, cost: discounted(ACTIONS.fortify.cost, m.fortifyDiscount) };
-    case 'expedition':
-      return { ok: true, ap: 1, cost: discounted(ACTIONS.expedition.cost, m.expeditionDiscount) };
+    case 'recruit':
+      if (!state.map) return bad('map', 'เกมนี้ไม่มีกระดาน');
+      if (armiesOf(state, seat).length >= maxArmies(p)) return bad('armies', `มีทหารได้สูงสุด ${maxArmies(p)} กอง สร้างป้อมเพื่อเกณฑ์เพิ่ม`);
+      return { ok: true, ap: 1, cost: { ...ACTIONS.recruit.cost } };
+    case 'march': {
+      const army = armyById(state, order.army);
+      if (!army || army.seat !== seat) return bad('army', 'ไม่พบทหารกองนี้');
+      if (!pathOk(state, army, order.path)) return bad('path', `เดินได้ไกล ${ARMY.move} ช่อง ผ่านทะเลสาบหรือ World Core ไม่ได้`);
+      const planned = asList(p.marches).some(mv => mv.army === army.id);
+      return { ok: true, ap: planned ? 0 : 1, cost: {} };
+    }
+    case 'halt':
+      if (!asList(p.marches).some(mv => mv.army === order.army)) return bad('army', 'กองนี้ยังไม่ได้รับคำสั่งเดินทัพ');
+      return { ok: true, ap: -1, cost: {} };
+    case 'awaken': {
+      if (!state.map) return bad('map', 'เกมนี้ไม่มีกระดาน');
+      if (asList(state.coreBy).length) return bad('core', 'World Core ถูกปลุกไปแล้ว');
+      if (p.awaken) return bad('core', 'สั่งปลุก World Core ไว้แล้ว รู้ผลตอนจบรอบ');
+      if ((p.relics || 0) < CORE.relics) return bad('relics', `ต้องมีโบราณวัตถุ ${CORE.relics} ชิ้น`);
+      const map = withIndex(state.map);
+      if (!armiesOf(state, seat).some(a => map.tiles[a.tile].t === 'sanctum')) return bad('sanctum', 'ต้องมีทหารยืนอยู่บนแท่นศิลา');
+      return { ok: true, ap: 1, cost: discounted(ACTIONS.awaken.cost, m.researchDiscount) };
+    }
+    case 'offer': {
+      const to = state.players[order.to];
+      if (!to || order.to === seat) return bad('to', 'เลือกเผ่าที่จะค้าขายด้วย');
+      if (!validBundle(order.give) || !validBundle(order.want)) return bad('deal', `ใส่จำนวน 1–${DEAL.maxAmount} ทั้งของที่ให้และของที่ขอ`);
+      if (asList(state.offers).filter(o => o.from === seat).length >= DEAL.maxOpen) return bad('deal', `ยื่นข้อเสนอค้างไว้ได้ไม่เกิน ${DEAL.maxOpen} ฉบับ`);
+      return { ok: true, ap: 0, cost: { ...order.give } };
+    }
+    case 'accept': {
+      const o = dealById(state.offers, order.id);
+      if (!o || o.to !== seat) return bad('deal', 'ไม่พบข้อเสนอนี้ อาจถูกยกเลิกไปแล้ว');
+      return { ok: true, ap: 0, cost: { ...o.want } };
+    }
+    case 'decline':
+    case 'withdraw': {
+      const o = dealById(state.offers, order.id);
+      const mine = o && (order.type === 'decline' ? o.to === seat : o.from === seat);
+      if (!mine) return bad('deal', 'ไม่พบข้อเสนอนี้');
+      return { ok: true, ap: 0, cost: {} };
+    }
+    case 'invite': {
+      const to = state.players[order.to];
+      if (!to || order.to === seat) return bad('to', 'เลือกเผ่าที่จะชวน');
+      if (pactOf(state, order.to)) return bad('pact', 'เผ่านั้นมีพันธมิตรอยู่แล้ว');
+      const mine = pactOf(state, seat);
+      if (mine && mine.members.length >= PACT.maxMembers) return bad('pact', `พันธมิตรหนึ่งกลุ่มมีได้ไม่เกิน ${PACT.maxMembers} เผ่า`);
+      if (asList(state.invites).some(v => v.from === seat && v.to === order.to)) return bad('pact', 'ชวนเผ่านี้ไว้แล้ว รอคำตอบ');
+      return { ok: true, ap: 0, cost: {} };
+    }
+    case 'join': {
+      const v = dealById(state.invites, order.id);
+      if (!v || v.to !== seat) return bad('pact', 'ไม่พบคำชวนนี้');
+      if (pactOf(state, seat)) return bad('pact', 'คุณมีพันธมิตรอยู่แล้ว ต้องออกจากกลุ่มเดิมก่อน');
+      const host = pactOf(state, v.from);
+      if (host && host.members.length >= PACT.maxMembers) return bad('pact', 'กลุ่มนี้เต็มแล้ว');
+      return { ok: true, ap: 0, cost: {} };
+    }
+    case 'refuse':
+    case 'uninvite': {
+      const v = dealById(state.invites, order.id);
+      const mine = v && (order.type === 'refuse' ? v.to === seat : v.from === seat);
+      if (!mine) return bad('pact', 'ไม่พบคำชวนนี้');
+      return { ok: true, ap: 0, cost: {} };
+    }
+    case 'leave':
+      if (!pactOf(state, seat)) return bad('pact', 'คุณยังไม่มีพันธมิตร');
+      return { ok: true, ap: 0, cost: {} };
     case 'trade':
       if (!RESOURCES.includes(order.give) || !RESOURCES.includes(order.get) || order.give === order.get) {
         return bad('trade', 'เลือกคู่ทรัพยากรไม่ถูกต้อง');
@@ -296,7 +456,7 @@ export function validate(state, seat, order) {
   if (!q.ok) return q;
   const p = state.players[seat];
   if (state.ready[seat]) return bad('ready', 'กดพร้อมแล้ว ยกเลิกก่อนถึงจะสั่งใหม่ได้');
-  if (p.ap < q.ap) return bad('ap', 'AP ไม่พอ');
+  if (p.ap < q.ap) return bad('ap', 'แอ็กชันไม่พอ');
   const refund = q.refund || {};
   for (const r of RESOURCES) {
     if (p.res[r] + (refund[r] || 0) < (q.cost[r] || 0)) return bad('cost', 'ทรัพยากรไม่พอ');
@@ -328,10 +488,72 @@ export function applyOrder(state, seat, order) {
       break;
     case 'fortify':
       p.points.military += SCORE.military.perFort + modifiers(p).fortifyBonus;
+      p.forts += 1;
       break;
-    case 'expedition':
-      p.expeditions += 1;
+    case 'recruit':
+      state.armies.push({ id: state.nextArmy++, seat, tile: state.map.capitals[seat] });
       break;
+    case 'march':
+      p.marches = asList(p.marches).filter(mv => mv.army !== order.army);
+      p.marches.push({ army: order.army, path: [...order.path] });
+      break;
+    case 'halt':
+      p.marches = asList(p.marches).filter(mv => mv.army !== order.army);
+      break;
+    case 'awaken':
+      p.awaken = true;
+      break;
+    case 'offer':
+      // ของที่ให้ถูกกันไว้ทันที ถ้าอีกฝ่ายปฏิเสธหรือจบรอบจะคืนให้
+      state.offers.push({ id: state.nextDeal++, from: seat, to: order.to, give: { ...order.give }, want: { ...order.want }, round: state.round });
+      break;
+    case 'accept': {
+      const o = dealById(state.offers, order.id);
+      const from = state.players[o.from];
+      pay(from.res, o.want, +1);
+      pay(p.res, o.give, +1);
+      state.offers = state.offers.filter(x => x.id !== o.id);
+      pushLog(state, { round: state.round, seat: o.from, kind: 'deal', with: seat, give: o.give, want: o.want, public: true });
+      pushLog(state, { round: state.round, seat, kind: 'deal-in', with: o.from, give: o.want, want: o.give });
+      break;
+    }
+    case 'decline':
+    case 'withdraw': {
+      const o = dealById(state.offers, order.id);
+      refundOffer(state, o);
+      state.offers = state.offers.filter(x => x.id !== o.id);
+      break;
+    }
+    case 'invite':
+      state.invites.push({ id: state.nextDeal++, from: seat, to: order.to });
+      break;
+    case 'join': {
+      const v = dealById(state.invites, order.id);
+      let pact = pactOf(state, v.from);
+      if (!pact) {
+        pact = { id: state.nextDeal++, members: [v.from], until: state.round + PACT.rounds - 1 };
+        state.pacts.push(pact);
+      }
+      pact.members.push(seat);
+      state.invites = state.invites.filter(x => x.id !== v.id && x.to !== seat);
+      pushLog(state, { round: state.round, seat, kind: 'pact', members: [...pact.members], public: true });
+      break;
+    }
+    case 'refuse':
+    case 'uninvite':
+      state.invites = state.invites.filter(x => x.id !== order.id);
+      break;
+    case 'leave': {
+      // ฉีกสัญญาก่อนครบกำหนด: ติดป้ายผู้ทรยศและเสียคะแนนการทูต
+      const pact = pactOf(state, seat);
+      pact.members = pact.members.filter(x => x !== seat);
+      if (pact.members.length < 2) state.pacts = state.pacts.filter(x => x.id !== pact.id);
+      p.traitor = true;
+      p.points.diplomacy = Math.max(0, p.points.diplomacy - PACT.betrayPenalty);
+      state.invites = state.invites.filter(x => x.from !== seat);
+      pushLog(state, { round: state.round, seat, kind: 'betray', from: [...pact.members], public: true });
+      break;
+    }
     case 'trade':
       p.res[order.get] += 1;
       p.trades += 1;
@@ -377,13 +599,216 @@ export function allReady(state) {
   return Object.keys(state.players).every(seat => state.ready[seat]);
 }
 
-export function production(player) {
+// ผลผลิตต่อรอบ ถ้าให้ state มาด้วยจะรวมผลผลิตจากดินแดนที่ยึดไว้บนกระดาน
+export function production(player, state = null) {
   const m = modifiers(player);
   const gained = Object.fromEntries(RESOURCES.map(r => [r, BASE_INCOME[r] || 0]));
   for (const b of player.slots) if (b) gained[BUILDINGS[b.type].produces] += b.level + (m.produce[b.type] || 0);
   for (const [r, n] of Object.entries(m.income)) gained[r] += n;
   if (m.focusIncome > 0) gained[player.focus] += m.focusIncome;
+  if (state && state.map) {
+    for (const t of asList(state.map.tiles)) {
+      if (t.owner !== player.seat || t.t === 'capital') continue;
+      for (const [r, n] of Object.entries(TERRAIN[t.t].yields)) gained[r] += n + (m.landBonus[t.t] || 0);
+    }
+  }
   return gained;
+}
+
+// ---------- จบรอบบนกระดาน: เดินทัพ → รบ → ยึด/ปล้น → ค้นซาก → World Core ----------
+const d6 = state => 1 + Math.floor(rand(state) * 6);
+const goHome = (state, army) => { army.tile = state.map.capitals[army.seat]; };
+
+function groupByTile(armies) {
+  const out = new Map();
+  for (const a of armies) {
+    if (!out.has(a.tile)) out.set(a.tile, []);
+    out.get(a.tile).push(a);
+  }
+  return out;
+}
+
+function raid(state, by, target) {
+  const thief = state.players[by];
+  const victim = state.players[target];
+  const loot = {};
+  for (let i = 0; i < ARMY.raid; i++) {
+    const total = RESOURCES.reduce((sum, r) => sum + victim.res[r], 0);
+    if (total <= 0) break;
+    let pick = Math.floor(rand(state) * total);
+    const r = RESOURCES.find(x => (pick -= victim.res[x]) < 0);
+    victim.res[r] -= 1;
+    thief.res[r] += 1;
+    loot[r] = (loot[r] || 0) + 1;
+  }
+  return loot;
+}
+
+const defenseOf = (state, tile, seat) => {
+  const p = state.players[seat];
+  if (!p || tile.owner !== seat) return 0;
+  return (tile.t === 'capital' ? ARMY.capitalDefense : ARMY.landDefense) + Math.floor((p.forts || 0) / 2);
+};
+
+export function resolveMap(state) {
+  if (!state.map) return;
+  const map = withIndex(state.map);
+  const round = state.round;
+  const armies = asList(state.armies);
+  const byId = Object.fromEntries(armies.map(a => [a.id, a]));
+  const log = e => pushLog(state, { round, ...e });
+
+  // 1) ทุกเผ่าเดินพร้อมกันทีละก้าว เดินเข้าหมอกคือพลิกช่องเปิดให้ทุกคนเห็น
+  const plans = [];
+  for (const p of Object.values(state.players)) {
+    for (const mv of asList(p.marches)) {
+      const a = byId[mv.army];
+      if (a && a.seat === p.seat) plans.push({ a, path: asList(mv.path), stop: false });
+    }
+  }
+  for (let step = 0; step < ARMY.move; step++) {
+    for (const pl of plans) {
+      if (pl.stop || step >= pl.path.length) continue;
+      const t = map.tiles[pl.path[step]];
+      const cur = map.tiles[pl.a.tile];
+      if (!t || distance(t, cur) !== 1) { pl.stop = true; continue; }
+      if (!t.open) {
+        t.open = true;
+        log({ seat: pl.a.seat, kind: 'explore', tile: t.id, terrain: t.t });
+      }
+      if (!TERRAIN[t.t].pass) {
+        pl.stop = true;
+        log({ seat: pl.a.seat, kind: 'blocked', tile: t.id });
+        continue;
+      }
+      pl.a.tile = t.id;
+    }
+  }
+  // ทหารมองเห็นช่องรอบตัว
+  for (const a of armies) for (const n of neighbors(map, map.tiles[a.tile])) n.open = true;
+
+  // พันธมิตรอยู่ฝั่งเดียวกัน ไม่รบกันเอง
+  const sideOf = seat => {
+    const pt = pactOf(state, seat);
+    return pt ? 'pact' + pt.id : seat;
+  };
+  // เผ่าที่มีทหารมากสุดในกลุ่ม (ใช้ตัดสินว่าใครได้ช่องหรือของที่ปล้นมา)
+  const leadOf = list => {
+    const n = {};
+    for (const a of list) n[a.seat] = (n[a.seat] || 0) + 1;
+    return Object.keys(n).sort((x, y) => n[y] - n[x] || (x < y ? -1 : 1))[0];
+  };
+
+  // 2) ทหารต่างฝ่ายอยู่ช่องเดียวกัน: รบ (จำนวนกอง + ป้องกันในดินแดนตัวเอง + ลูกเต๋า)
+  for (const [tileId, list] of groupByTile(armies)) {
+    const sides = [...new Set(list.map(a => sideOf(a.seat)))];
+    if (sides.length < 2) continue;
+    const tile = map.tiles[tileId];
+    const power = sides.map(side => {
+      const mine = list.filter(a => sideOf(a.seat) === side);
+      const seats = [...new Set(mine.map(a => a.seat))];
+      const def = Math.max(...seats.map(seat => defenseOf(state, tile, seat)));
+      const roll = d6(state);
+      return { side, seats, count: mine.length, def, roll, total: mine.length + def + roll };
+    }).sort((x, y) => y.total - x.total || y.def - x.def || y.count - x.count);
+    const tie = power[1] && power[1].total === power[0].total && power[1].def === power[0].def && power[1].count === power[0].count;
+    const winner = tie ? null : power[0].side;
+    for (const pw of power) {
+      for (const seat of pw.seats) {
+        log({ seat, kind: 'battle', tile: tileId, won: pw.side === winner, foes: power.filter(o => o.side !== pw.side).flatMap(o => o.seats), total: pw.total, public: true });
+      }
+    }
+    for (const a of list) if (sideOf(a.seat) !== winner) goHome(state, a);
+    // ชนะที่เมืองหลวงของฝ่ายอื่น = ปล้นแล้วถอยกลับ
+    if (winner && tile.t === 'capital' && sideOf(tile.owner) !== winner) {
+      const raider = leadOf(list.filter(a => sideOf(a.seat) === winner));
+      const loot = raid(state, raider, tile.owner);
+      log({ seat: raider, kind: 'raid', target: tile.owner, loot, public: true });
+      log({ seat: tile.owner, kind: 'raided', by: raider, loot });
+      for (const a of list) if (sideOf(a.seat) === winner) goHome(state, a);
+    }
+  }
+
+  // 3) ช่องที่มีฝ่ายเดียว: ยึดช่องว่าง บุกดินแดนที่ไม่มีคนเฝ้า หรือปล้นเมืองหลวงที่ว่าง
+  //    ดินแดนของพันธมิตรเดินผ่านได้โดยไม่ยึด
+  for (const [tileId, list] of groupByTile(armies)) {
+    const side = sideOf(list[0].seat);
+    if (list.some(a => sideOf(a.seat) !== side)) continue;
+    const seat = leadOf(list);
+    const tile = map.tiles[tileId];
+    if (tile.owner === seat || (tile.owner && sideOf(tile.owner) === side)) continue;
+    if (tile.owner) {
+      const owner = tile.owner;
+      const atk = list.length + d6(state);
+      const def = defenseOf(state, tile, owner) + d6(state);
+      if (tile.t === 'capital') {
+        if (atk > def) {
+          const loot = raid(state, seat, owner);
+          log({ seat, kind: 'raid', target: owner, loot, public: true });
+          log({ seat: owner, kind: 'raided', by: seat, loot });
+        } else {
+          log({ seat, kind: 'repelled', tile: tileId, target: owner });
+          log({ seat: owner, kind: 'defended', tile: tileId, by: seat });
+        }
+        for (const a of list) goHome(state, a);
+      } else if (atk > def) {
+        tile.owner = seat;
+        log({ seat, kind: 'capture', tile: tileId, from: owner, public: true });
+        log({ seat: owner, kind: 'lost', tile: tileId, by: seat });
+      } else {
+        for (const a of list) goHome(state, a);
+        log({ seat, kind: 'repelled', tile: tileId, target: owner });
+        log({ seat: owner, kind: 'defended', tile: tileId, by: seat });
+      }
+    } else if (tile.t !== 'capital' && TERRAIN[tile.t].pass) {
+      tile.owner = seat;
+      log({ seat, kind: 'claim', tile: tileId, terrain: tile.t });
+    }
+  }
+
+  // 4) ค้นซากโบราณที่ยังมีของ
+  for (const [tileId, list] of groupByTile(armies)) {
+    const tile = map.tiles[tileId];
+    const seat = list[0].seat;
+    if (tile.t !== 'ruins' || !tile.loot || list.some(a => a.seat !== seat)) continue;
+    const p = state.players[seat];
+    const roll = rand(state);
+    const chance = expeditionChance(p);
+    if (roll < chance) {
+      tile.loot = false;
+      p.relics += 1;
+      p.points.quests += SCORE.quests.perRelic;
+      log({ seat, kind: 'relic', tile: tileId, public: true });
+    } else if (roll < chance + EXPEDITION.findChance) {
+      const r = EXPEDITION.finds[Math.floor(rand(state) * EXPEDITION.finds.length)];
+      p.res[r] += EXPEDITION.findAmount;
+      log({ seat, kind: 'find', tile: tileId, resource: r });
+    } else {
+      log({ seat, kind: 'empty', tile: tileId });
+    }
+  }
+
+  // 5) World Core: เผ่าที่สั่งปลุกและยังมีทหารบนแท่นศิลาหลังการรบ
+  const wakers = [];
+  for (const p of Object.values(state.players)) {
+    if (!p.awaken) continue;
+    const ok = (p.relics || 0) >= CORE.relics && armies.some(a => a.seat === p.seat && map.tiles[a.tile].t === 'sanctum');
+    if (ok && !asList(state.coreBy).length) wakers.push(p);
+    else log({ seat: p.seat, kind: 'core-fail' });
+  }
+  if (wakers.length) {
+    state.coreBy = wakers.map(p => p.seat);
+    for (const p of wakers) {
+      p.points.worldCore = SCORE.worldCore.cap;
+      log({ seat: p.seat, kind: 'core', public: true });
+    }
+  }
+
+  for (const p of Object.values(state.players)) {
+    p.lands = map.tiles.filter(t => t.owner === p.seat && t.t !== 'capital').length;
+    p.marches = [];
+    p.awaken = false;
+  }
 }
 
 // จบรอบ: ผลการ์ดโลก → ผลการสำรวจ → ผลผลิต → รีเซ็ต แล้วเปิดการ์ดโลกใบใหม่
@@ -399,24 +824,29 @@ export function advanceRound(state) {
       pay(p.res, c.gain || {}, +1);
       if (m.eventShield <= 0) for (const [r, n] of Object.entries(c.loss || {})) p.res[r] = Math.max(0, p.res[r] - n);
       for (const [cat, n] of Object.entries(c.points || {})) p.points[cat] += n;
+      if (c.relic) p.relics += c.relic;
       pushLog(state, { round: state.round, seat: p.seat, kind: 'event', event: ev.id, choice: idx });
     }
-    const chance = Math.min(EXPEDITION.maxChance, EXPEDITION.chance + m.expeditionBonus);
-    for (let i = 0; i < p.expeditions; i++) {
-      const roll = rand(state);
-      if (roll < chance) {
-        p.points.quests += SCORE.quests.perRelic;
-        p.relics += 1;
-        pushLog(state, { round: state.round, seat: p.seat, kind: 'relic' });
-      } else if (roll < chance + EXPEDITION.findChance) {
-        const r = EXPEDITION.finds[Math.floor(rand(state) * EXPEDITION.finds.length)];
-        p.res[r] += EXPEDITION.findAmount;
-        pushLog(state, { round: state.round, seat: p.seat, kind: 'find', resource: r });
-      } else {
-        pushLog(state, { round: state.round, seat: p.seat, kind: 'empty' });
-      }
+  }
+  resolveMap(state);
+  // ข้อเสนอค้าขายที่ไม่มีใครตอบหมดอายุ คืนของให้คนยื่น คำชวนก็หมดอายุด้วย
+  for (const o of asList(state.offers)) refundOffer(state, o);
+  state.offers = [];
+  state.invites = [];
+  // พันธมิตรได้อิทธิพลและคะแนนการทูตทุกรอบ ครบกำหนดแล้วแยกกันโดยไม่เสียอะไร
+  for (const pact of asList(state.pacts)) {
+    for (const seat of pact.members) {
+      const p = state.players[seat];
+      pay(p.res, PACT.income, +1);
+      p.points.diplomacy += PACT.diplomacy;
     }
-    const gained = production(p);
+    if (state.round >= pact.until) {
+      for (const seat of pact.members) pushLog(state, { round: state.round, seat, kind: 'pact-end', members: [...pact.members] });
+    }
+  }
+  state.pacts = asList(state.pacts).filter(pt => state.round < pt.until);
+  for (const p of Object.values(state.players)) {
+    const gained = production(p, state);
     for (const r of RESOURCES) p.res[r] += gained[r];
     p.lastGain = gained;
     p.ap = AP_PER_ROUND;
@@ -428,6 +858,15 @@ export function advanceRound(state) {
     p.playedAction = null;
     p.lastStory = null;
   }
+  // พงศาวดาร: คะแนนตอนจบรอบ (คะแนนรวมเปิดเผยตอนจบเกม) และเหตุการณ์สาธารณะของรอบนี้
+  const tot = {};
+  const pub = {};
+  for (const [k, p] of Object.entries(state.players)) {
+    const sc = score(p);
+    tot[k] = sc.total;
+    pub[k] = sc.total - sc.categories.economy;
+  }
+  state.chronicle.push({ r: state.round, ev: ev ? ev.id : null, tot, pub, ...summarizeRound(state.log, state.round) });
   state.ready = {};
   state.lastEvent = ev ? ev.id : null;
   state.round += 1;
@@ -457,6 +896,7 @@ export function score(player) {
     military: points.military || 0,
     diplomacy: points.diplomacy || 0,
     quests: points.quests || 0,
+    territory: (player.lands || 0) * SCORE.territory.perTile,
     worldCore: points.worldCore || 0,
   };
   const categories = {};

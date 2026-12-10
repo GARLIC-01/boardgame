@@ -170,19 +170,6 @@ test('การ์ดโลกทุกใบ ตัวเลือกสุด�
   for (const ev of WORLD_EVENTS) assert.ok(!ev.choices.at(-1).cost, ev.id);
 });
 
-test('ออกสำรวจจ่ายอาหารตอนสั่ง และได้ผลหนึ่งอย่างตอนจบรอบ', () => {
-  let g = game(11);
-  g.event = null;
-  g = E.placeOrder(g, 's2', { type: 'expedition' });
-  assert.equal(g.players.s2.res.food, START_RESOURCES.food - ACTIONS.expedition.cost.food);
-  g = E.resolveRound(g);
-  const outcomes = g.log.filter(e => e.seat === 's2' && ['relic', 'find', 'empty'].includes(e.kind));
-  assert.equal(outcomes.length, 1);
-  if (outcomes[0].kind === 'relic') assert.equal(g.players.s2.points.quests, SCORE.quests.perRelic);
-  assert.equal(g.players.s2.expeditions, 0);
-  assert.ok(E.expeditionChance(g.players.s3) > E.expeditionChance(g.players.s2));
-});
-
 test('จบรอบได้ผลผลิตจากอาคาร รายได้เผ่า และผลการ์ดเทค แล้วรีเซ็ต AP กับการแลก', () => {
   let g = fill(game(), 's0', 10, 3);
   g.event = null;
@@ -246,7 +233,7 @@ test('เล่นซ้ำด้วย seed และคำสั่งเด�
     let g = game(99);
     for (let r = 0; r < 4; r++) {
       for (const seat of Object.keys(g.players)) {
-        for (const o of [{ type: 'expedition' }, { type: 'event', choice: 0 }]) {
+        for (const o of [{ type: 'recruit' }, { type: 'event', choice: 0 }]) {
           if (E.validate(g, seat, o).ok) g = E.placeOrder(g, seat, o);
         }
       }

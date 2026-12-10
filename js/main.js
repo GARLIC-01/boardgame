@@ -1,13 +1,14 @@
 // หน้าจอทั้งหมดของเว็บ: หน้าแรก (ชั้นวางเกม) ห้องรอ และหน้าเล่นเกม
 import { siteName, firebaseConfig } from './config.js';
 import { games, upcoming, getGame } from './games/index.js';
-import { createRoomApi, sortedPlayers, isOnline, isHostLike, playersText, PLAYER_CAP } from './room.js';
+import { createRoomApi, sortedPlayers, isOnline, isHostLike, isReady, readyCount, playersText, PLAYER_CAP } from './room.js';
 import { createLocalNet } from './net/local.js';
 import {
   h, clear, toast, openModal, closeModal, confirmBox, copyText, meeple, crown, brandMark, tableArt, seatColors,
 } from './ui.js';
 import * as fx from './fx.js';
 import { sfx } from './sfx.js';
+import { createChat } from './chat.js';
 
 const app = document.getElementById('app');
 const me = { uid: null, name: '' };
@@ -19,6 +20,7 @@ let introDone = false;  // ฉากเปิดหน้าแรกเต็�
 let navFrom = null;     // จุดที่วงกลมเปลี่ยนหน้าจะเริ่มขยาย
 let lastPoint = null;   // จุดล่าสุดที่ผู้ใช้แตะ
 let afterQueue = [];    // งานที่เกมขอให้ทำหลังกระดานขึ้นจอแล้ว
+let chat = null;        // แชทในห้อง (ปุ่มลอยมุมขวาล่าง)
 
 function blankSession(code) {
   // ข้อมูลของห้องที่กำลังเปิดอยู่ในแท็บนี้
@@ -63,6 +65,7 @@ async function start(saved) {
   me.uid = net.uid;
   me.name = net.store.get('name') || '';
   api = createRoomApi(net, getGame);
+  chat = createChat({ net, getMe: () => me });
   document.getElementById('mode').textContent = net.mode === 'local'
     ? 'โหมดทดสอบ (ยังไม่ได้เชื่อม Firebase)' : 'ออนไลน์ผ่าน Firebase';
   document.getElementById('meBtn').addEventListener('click', () => askName());
@@ -111,6 +114,7 @@ function centerOf(el) {
 }
 
 function closeRoom() {
+  if (chat) chat.hide();
   if (cur.unsub) cur.unsub();
   if (cur.online && net) net.goOffline().catch(e => console.error(e));
   clearTimeout(cur.laterTimer);
@@ -475,7 +479,7 @@ function enterRoom(code) {
 // ข้อมูลห้องที่มีผลกับหน้าจอ (ไม่นับว่าใครออนไลน์ และเวลาแก้ล่าสุด)
 function roomSig(r) {
   if (!r) return String(r);
-  const { online, updatedAt, ...rest } = r;
+  const { online, updatedAt, chat: talk, ...rest } = r;
   return JSON.stringify(rest);
 }
 
@@ -508,8 +512,13 @@ function onRoom(code, room, err) {
       autoJoin(code, r);
     }
   }
-  // ถ้าเปลี่ยนแค่ "ใครออนไลน์" ไม่ต้องรีบวาดใหม่ ให้ภาพเคลื่อนไหวที่กำลังเล่นจบก่อน
+  updateChat(code, r);
+  // เปลี่ยนแค่แชท ไม่ต้องวาดหน้าเกมใหม่
   const sig = roomSig(cur.room);
+  const pres = JSON.stringify((r && r.online) || null);
+  if (cur.drawn && sig === cur.sig && pres === cur.pres) return;
+  cur.pres = pres;
+  // ถ้าเปลี่ยนแค่ "ใครออนไลน์" ไม่ต้องรีบวาดใหม่ ให้ภาพเคลื่อนไหวที่กำลังเล่นจบก่อน
   const onlyPresence = cur.drawn && sig === cur.sig;
   cur.sig = sig;
   if (onlyPresence) {
@@ -521,6 +530,33 @@ function onRoom(code, room, err) {
     }
   }
   draw();
+}
+
+// ส่งรายชื่อคนในห้องและกลุ่มที่เกมกำหนด (เช่น พันธมิตร) ให้แชท
+function updateChat(code, r) {
+  if (!chat) return;
+  if (!r) { chat.hide(); return; }
+  const ordered = r.order && r.order.length ? r.order : sortedPlayers(r).map(p => p.uid);
+  const extra = sortedPlayers(r).map(p => p.uid).filter(uid => !ordered.includes(uid));
+  const people = [...ordered, ...extra].filter(uid => r.players && r.players[uid]).map((uid, i) => ({
+    uid,
+    name: r.players[uid].name || 'ผู้เล่น',
+    color: seatColors[i % seatColors.length],
+    test: !!r.players[uid].test,
+  }));
+  let groups = [];
+  const g = getGame(r.gameId);
+  const mySeat = (r.order || []).indexOf(me.uid);
+  if (g && g.chatGroups && r.status !== 'lobby' && mySeat >= 0) {
+    try {
+      const state = parseJSON(r.game && r.game.state);
+      groups = state ? g.chatGroups(state, mySeat).map(x => ({ id: x.id, label: x.label, uids: x.seats.map(i => r.order[i]).filter(Boolean) })) : [];
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  if (r.status !== 'lobby') chat.undock();
+  chat.update({ code, room: r, people, groups });
 }
 
 async function autoJoin(code, room) {
@@ -559,10 +595,12 @@ function draw() {
   const before = first ? null : fx.snapshot(app);
   afterQueue = [];
   const info = { status: r.status, round: r.round || 1, myTurn: false, turnKey: '', statusText: '', players: [], result: null };
+  const restoreFocus = chat ? chat.holdFocus() : () => {};
   const main = r.status === 'lobby' ? lobbyView(r, g, first) : gameView(r, g, first, info);
   const bar = roomBar(r, g);
   clear(app);
   app.append(bar, main);
+  restoreFocus();
   const gone = fx.commit();
   if (before) {
     if (r.status === 'lobby' && cur.seen && cur.seen.status === 'lobby') {
@@ -609,6 +647,10 @@ function lobbyView(r, g, first) {
   const players = sortedPlayers(r);
   const isPlayer = !!(r.players && r.players[me.uid]);
   const host = isHostLike(r, me.uid);
+  const rc = readyCount(r);
+  // เสียงตอนมีคนกดพร้อมเพิ่ม และระฆังเมื่อพร้อมครบทุกคน
+  if (!first && cur.lastReady != null && rc.ready > cur.lastReady) sfx.play(rc.ready === rc.total ? 'bell' : 'pop');
+  cur.lastReady = rc.ready;
   const cap = Math.min(g.maxPlayers, PLAYER_CAP);
   const full = players.length >= cap;
   const seats = players.map((p, i) => seatCard(p, i, r, host, first));
@@ -628,14 +670,43 @@ function lobbyView(r, g, first) {
       : h('button', { class: 'btn primary big', type: 'button', 'data-burst': '', disabled: cur.joining, onclick: () => { cur.declined = false; autoJoin(cur.code, r); } }, 'เข้าร่วมห้องนี้');
   } else if (host) {
     const enough = players.length >= g.minPlayers;
-    const startBtn = h('button', { class: 'btn primary big', type: 'button', disabled: !enough, 'data-burst': '', onclick: e => act(() => api.start(cur.code, me.uid), e.currentTarget) }, 'เริ่มเกม');
-    if (enough && cur.wasEnough === false) fx.pop(startBtn, { from: 0.6, delay: 150 });
-    cur.wasEnough = enough;
+    const allReady = rc.ready === rc.total;
+    // ยังมีคนไม่พร้อม: กดเริ่มครั้งแรกเป็นการเตือน กดอีกครั้งจึงเริ่มจริง
+    const confirming = enough && !allReady && cur.confirmStart === rc.waiting.map(p => p.uid).join();
+    if (!confirming) cur.confirmStart = null;
+    const startBtn = h('button', {
+      class: 'btn primary big', type: 'button', disabled: !enough, 'data-burst': '',
+      onclick: e => {
+        if (!allReady && !confirming) {
+          cur.confirmStart = rc.waiting.map(p => p.uid).join();
+          sfx.play('alert');
+          draw();
+          return;
+        }
+        cur.confirmStart = null;
+        act(() => api.start(cur.code, me.uid), e.currentTarget);
+      },
+    }, confirming ? 'เริ่มเลย ไม่รอแล้ว' : 'เริ่มเกม');
+    const ready = enough && allReady;
+    if (ready && cur.wasAllReady === false) fx.pop(startBtn, { from: 0.6, delay: 150 });
+    cur.wasAllReady = ready;
+    const waitNames = rc.waiting.map(p => p.name || 'ผู้เล่น').join(', ');
     foot = h('div', { class: 'start-row' },
-      enough ? h('span', { class: 'glow' }, startBtn) : startBtn,
-      h('p', { class: 'small on-table' }, enough ? `ผู้เล่น ${players.length} คน พร้อมเริ่มได้เลย` : `เกมนี้ต้องมีอย่างน้อย ${g.minPlayers} คน (ตอนนี้ ${players.length} คน)`));
+      ready ? h('span', { class: 'glow' }, startBtn) : startBtn,
+      rc.total ? readyMeter(rc) : null,
+      h('p', { class: 'small on-table', role: confirming ? 'alert' : null },
+        !enough ? `เกมนี้ต้องมีอย่างน้อย ${g.minPlayers} คน (ตอนนี้ ${players.length} คน)`
+          : confirming ? `${waitNames} ยังไม่กดพร้อม กดอีกครั้งเพื่อเริ่มเลย`
+            : allReady ? `ทุกคนพร้อมแล้ว ${players.length} คน เริ่มได้เลย`
+              : `รอ ${waitNames} กดพร้อม หรือจะเริ่มเลยก็ได้`));
   } else {
-    foot = h('p', { class: 'wait' }, 'รอเจ้าของห้องกดเริ่มเกม…');
+    const mine = isReady(r, me.uid);
+    foot = h('div', { class: 'start-row' },
+      mine
+        ? h('button', { class: 'btn ghost light', type: 'button', onclick: e => act(() => api.setReady(cur.code, me.uid, false), e.currentTarget) }, 'ยกเลิกพร้อม')
+        : h('span', { class: 'glow' }, h('button', { class: 'btn primary big', type: 'button', 'data-burst': '', onclick: e => act(() => api.setReady(cur.code, me.uid, true), e.currentTarget) }, 'พร้อมแล้ว!')),
+      rc.total ? readyMeter(rc) : null,
+      h('p', { class: 'wait' }, mine ? 'พร้อมแล้ว รอเจ้าของห้องกดเริ่มเกม…' : 'กดพร้อมเมื่อเตรียมตัวเสร็จ ระหว่างรอคุยกันในแชทได้'));
   }
   // โค้ดห้องพลิกตัวอักษรแบบป้ายสนามบินตอนเปิดห้อง (ชิ้นนี้อยู่ข้ามการวาดใหม่)
   const code = fx.keep('ticket-code:' + cur.code, () => {
@@ -649,7 +720,10 @@ function lobbyView(r, g, first) {
     code));
   if (isNewTicket) fx.stamp(ticket, { delay: first ? 160 : 0 });
   const isNewFelt = fx.isNew('lobby-felt');
-  const felt = fx.keyed('lobby-felt', h('div', { class: 'felt lobby' },
+  // แชทห้องรอ: element เดิมอยู่ข้ามการวาดใหม่ ข้อความที่พิมพ์ค้างจึงไม่หาย
+  const talk = fx.keep('lobby-chat:' + cur.code, () => h('div', { class: 'lobby-chat' }));
+  if (chat) chat.dock(talk);
+  const felt = fx.keyed('lobby-felt', h('div', { class: 'felt lobby with-chat' }, h('div', { class: 'lobby-main' },
     h('p', { class: 'on-table' }, 'ส่งโค้ดนี้ให้เพื่อน หรือกด "ชวนเพื่อน" เพื่อส่งลิงก์'),
     ticket,
     h('div', { class: 'row center' },
@@ -663,9 +737,17 @@ function lobbyView(r, g, first) {
     net.mode === 'local' && isPlayer && !full
       ? h('button', { class: 'btn ghost light', type: 'button', onclick: e => act(() => api.addTester(cur.code), e.currentTarget) }, '+ เพิ่มผู้เล่นทดสอบ')
       : null,
-    foot));
+    foot),
+  h('aside', { class: 'lobby-side' }, talk)));
   if (isNewFelt) fx.animate(felt, [{ opacity: 0, transform: 'translateY(34px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: fx.ease.soft.duration + 200, easing: fx.ease.soft.easing, fill: 'backwards' });
   return h('section', { class: 'band felt-band' }, h('div', { class: 'wrap' }, felt));
+}
+
+// แถบนับคนที่กดพร้อมแล้ว (ไม่นับเจ้าของห้อง)
+function readyMeter(rc) {
+  return h('div', { class: 'ready-meter', role: 'img', 'aria-label': `พร้อมแล้ว ${rc.ready} จาก ${rc.total} คน` },
+    h('span', { class: 'ready-pips' }, Array.from({ length: rc.total }, (_, i) => h('i', { class: i < rc.ready ? 'on' : '' }))),
+    h('b', {}, `พร้อมแล้ว ${rc.ready}/${rc.total}`));
 }
 
 function seatCard(p, i, r, host, first) {
@@ -677,11 +759,13 @@ function seatCard(p, i, r, host, first) {
   const online = isOnline(r, p.uid);
   const color = seatColors[i % seatColors.length];
   const key = 'seat:' + p.uid;
+  const ready = r.host !== p.uid && isReady(r, p.uid);
+  const badge = r.host === p.uid ? null : h('span', { class: 'seat-ready ' + (ready ? 'on' : 'off') }, ready ? 'พร้อม' : 'ยังไม่พร้อม');
   const isNewSeat = fx.isNew(key);
-  const el = fx.keyed(key, h('div', { class: 'seat' + (mine ? ' mine' : ''), 'data-flip': key },
+  const el = fx.keyed(key, h('div', { class: 'seat' + (mine ? ' mine' : '') + (ready ? ' ready' : ''), 'data-flip': key },
     h('span', { class: 'seat-icon', html: meeple(color, 34) }),
     h('span', { class: 'seat-name' }, p.name || 'ผู้เล่น'),
-    h('span', { class: 'seat-tags' }, tags.join(' · ') || (online ? 'อยู่ในห้อง' : 'ยังไม่ได้เปิดหน้าห้อง')),
+    h('span', { class: 'seat-tags' }, badge, tags.join(' · ') || (online ? 'อยู่ในห้อง' : 'ยังไม่ได้เปิดหน้าห้อง')),
     h('span', { class: 'dot ' + (online ? 'on' : 'off'), title: online ? 'อยู่ในห้อง' : 'ไม่ได้เปิดหน้าห้อง' }),
     host && !mine ? h('button', { class: 'kick', type: 'button', 'aria-label': 'ให้ ' + (p.name || 'ผู้เล่น') + ' ออกจากห้อง', onclick: () => kick(p) }, '×') : null));
   if (isNewSeat) {

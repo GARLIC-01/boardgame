@@ -135,7 +135,7 @@ export const WORLD_EVENTS = [
     name: 'Ancient Relic',
     text: 'นักล่าสมบัตินำโบราณวัตถุมาเสนอขาย',
     choices: [
-      { label: 'ซื้อไว้', cost: { gold: 3 }, points: { quests: 3 } },
+      { label: 'ซื้อไว้', cost: { gold: 3 }, points: { quests: 3 }, relic: 1 },
       { label: 'ปฏิเสธ' },
     ],
   },
