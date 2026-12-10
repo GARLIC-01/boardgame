@@ -3,7 +3,7 @@
 import * as E from './last-age/engine.js';
 import {
   TRIBES, RESOURCES, RESOURCE_LABELS, BUILDINGS, BUILDING_TYPES, MAX_LEVEL, AP_PER_ROUND, MARKET,
-  ACTIONS, SCORE, MAX_SCORE, ROUND_SECONDS, TUTORIAL_SECONDS, PLAYERS, MIN_PLAYERS, ARMY, CORE, PACT, DEAL, describePerks,
+  ACTIONS, SCORE, MAX_SCORE, ROUND_SECONDS, TUTORIAL_SECONDS, PLAYERS, MIN_PLAYERS, ARMY, CORE, PACT, DEAL, CONVERT, describePerks,
 } from './last-age/rules.js';
 import { TECH_BY_ID, EVENT_BY_ID, ACTION_BY_ID, CHAPTERS, FINAL_MESSAGE, RANK_TITLES, describeStory } from './last-age/cards.js';
 import { LOOK, eventArt, storyArt, buildingArt, emblem } from './last-age/art.js';
@@ -38,9 +38,10 @@ const ACTION_TEXT = {
   recruit: (p, m, s) => `ทหารใหม่ 1 กองที่เมืองหลวง มีอยู่ ${s ? E.armiesOf(s, p.seat).length : 0}/${E.maxArmies(p)} กอง (ป้อมเพิ่มเพดาน)`,
 };
 const ACTION_CAT = { research: 'technology', envoy: 'diplomacy', fortify: 'military' };
+const ACTION_SHORT = { research: 'จั่วการ์ดเทค', envoy: 'คะแนนการทูต', fortify: 'คะแนนทหาร มีทหารได้มากขึ้น', recruit: 'ทหารกองใหม่ที่เมืองหลวง' };
 
 // สถานะหน้าจอที่ต้องอยู่ข้ามการวาดใหม่ (ไม่ได้เก็บในฐานข้อมูล)
-const ui = { tab: null, picking: null, focus: null, endSeen: null, give: 'wood', get: 'gold', herald: true, heraldRound: null, spoken: null, warned: null, deal: { to: null, give: 'wood', giveN: 2, want: 'gold', wantN: 1 }, ally: null, confirmLeave: null, chartFocus: null };
+const ui = { tab: null, picking: null, focus: null, endSeen: null, give: 'wood', get: 'gold', herald: true, heraldRound: null, spoken: null, warned: null, deal: { to: null, give: 'wood', giveN: 2, want: 'gold', wantN: 1 }, ally: null, confirmLeave: null, chartFocus: null, sheet: null, introOpen: false, introFor: null, marketOpen: false, perks: false, lastTab: null, redraw: null, scrolledFor: null };
 const TUTORIAL_MS = TUTORIAL_SECONDS * 1000;
 let ticker = null;
 let timeoutSent = '';
@@ -168,16 +169,10 @@ const game = {
 .la{--la-ink:#f3e7b5;--la-soft:#c9c3a3;--la-panel:#15133a;--la-raise:#211e4a;--la-gold:#c9a227;--la-line:rgba(201,162,39,.45);display:grid;gap:14px;color:#ece8ff;text-align:left}
 .la.la-busy button{pointer-events:none;opacity:.85}
 .la h3{font-size:17px;color:var(--la-ink)}
-.la-head{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:10px 14px;border:1.5px solid var(--la-line);border-radius:14px;background:var(--la-panel)}
 .la-round{font-weight:900;font-size:15px;color:var(--la-ink);white-space:nowrap}
 .la-chapter{display:grid;line-height:1.35}.la-chapter b{color:var(--la-ink);font-size:15px}.la-chapter span{font-size:13px;color:var(--la-soft)}
 .la-timer{font-variant-numeric:tabular-nums;font-weight:800;padding:4px 12px;border-radius:999px;background:#2a2656;color:var(--la-ink);white-space:nowrap}
 .la-timer.low{background:#8a2020;color:#fff}
-@media (max-width:540px){.la-head{grid-template-columns:1fr auto}.la-chapter{grid-column:1/-1;order:3}}
-.la-tabs{display:flex;gap:6px;padding:5px;border-radius:14px;border:1.5px solid var(--la-line);background:var(--la-panel)}
-.la-tab{position:relative;flex:1;min-height:44px;border:0;border-radius:10px;background:transparent;color:var(--la-soft);font-weight:800;cursor:pointer}
-.la-tab.on{background:var(--la-gold);color:#1d1b3a}
-.la-badge{position:absolute;top:7px;right:9px;width:9px;height:9px;border-radius:50%;background:#ff5a3c;box-shadow:0 0 0 2px var(--la-panel)}
 .la-grid{display:grid;gap:14px}
 @media (min-width:780px){.la-grid.two{grid-template-columns:1.15fr 1fr;align-items:start}}
 .la-card{display:grid;gap:10px;padding:14px;border:1.5px solid var(--la-line);border-radius:14px;background:var(--la-panel)}
@@ -238,15 +233,6 @@ const game = {
 .la-rank .n{font-weight:900;font-size:20px;color:var(--la-gold)}
 .la-rank small{display:block;color:var(--la-soft)}
 .la-final{padding:12px;border-radius:10px;background:#05040f;color:#7cffb2;font-family:ui-monospace,Menlo,monospace;font-size:13px;letter-spacing:.03em;line-height:1.6}
-.la-dock{position:sticky;bottom:10px;z-index:3;display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1.5px solid var(--la-gold);border-radius:14px;background:#0f0d26;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-.la-ap{display:flex;align-items:center;gap:6px;font-weight:800;color:var(--la-ink)}
-.la-ap{flex-direction:column;align-items:flex-start;gap:2px}.la-ap-label{font-size:12px;line-height:1}.la-pips{display:flex;gap:5px}
-.la-ap i{width:14px;height:14px;border-radius:50%;background:var(--la-gold)}.la-ap i.off{background:#3a3570}
-.la-dock.confirm{border-color:#ff9a5c}.la-dock.confirm .la-soft{color:#ffcf9a;font-weight:700}
-.la-me{grid-column:1/-1;display:flex;align-items:center;gap:6px;justify-self:start;padding:2px 10px 2px 3px;border-radius:999px;background:rgba(255,255,255,.08);font-size:13px;font-weight:800;color:var(--la-ink)}
-.la-dock .la-soft{flex:1;min-width:0;font-size:13px;line-height:1.35}
-.la-dock .la-btn{flex:none}
-@media (max-width:600px){.la-dock{flex-wrap:wrap;row-gap:6px}.la-dock .la-soft{order:-1;flex-basis:100%}}
 .la-summary{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:14px}
 .la-board{display:block;width:100%;height:auto;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 .la-board .la-cap-name{font-size:10px;font-weight:800;paint-order:stroke;stroke:#f3e6c2;stroke-width:3px;stroke-linejoin:round}
@@ -293,14 +279,13 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
 .la-minimap-cta{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 16px;border-radius:999px;background:#ffd23f;color:#1a1408;font-weight:900;font-size:15px;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:nowrap}
 .la-minimap:focus-visible{outline:3px solid #ffe08a;outline-offset:3px}
 .la-mapbtn{display:inline-flex;align-items:center;gap:6px;flex:none}
-.la-mapview{position:fixed;inset:0;z-index:55;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#07061a;color:#f3e7c9}
+.la-mapview{outline:none;position:fixed;inset:0;z-index:55;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#07061a;color:#f3e7c9}
 .la-mv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));background:#14113a;border-bottom:1.5px solid #c9a227}
 .la-mv-info{display:grid;line-height:1.2;font-size:13px}.la-mv-info b{font-size:15px;color:#ffe08a}
 .la-mv-time{font-variant-numeric:tabular-nums}
 .la-mv-ap{display:grid;gap:2px;font-size:12px;font-weight:800}.la-mv-ap .la-pips{display:flex;gap:4px}.la-mv-ap i{width:12px;height:12px;border-radius:50%;background:#c9a227}.la-mv-ap i.off{background:#3a3570}
 .la-mv-zoom{display:flex;gap:4px;margin-left:auto}.la-mv-zoom .la-btn{min-width:40px;min-height:40px;padding:4px 8px;font-size:18px;line-height:1}
 .la-mv-bar{flex-wrap:nowrap}.la-mv-info{min-width:0;white-space:nowrap}
-.la-mv-bar [data-m="close"]{min-height:40px}
 .la-mv-port{position:relative;overflow:hidden;touch-action:none;cursor:grab;background:radial-gradient(circle at 50% 45%,#1b1850,#07061a)}
 .la-mv-port:active{cursor:grabbing}
 .la-mv-stage{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -319,6 +304,79 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
 .la-mv-hint{margin:0;font-weight:800;color:#ffe08a}
 @media (min-width:900px){.la-mapview{grid-template-columns:minmax(0,1fr) 360px;grid-template-rows:auto minmax(0,1fr)}.la-mv-bar{grid-column:1/-1}.la-mv-sheet{grid-column:2;grid-row:2;max-height:none;border-top:0;border-left:1.5px solid #c9a227}}
 @media (prefers-reduced-motion:reduce){.la-mapview.picking .la-hi{animation:none}}
+.la-hud{position:sticky;top:0;z-index:6;display:grid;gap:8px;margin:0 -2px;padding:10px 12px;border:1.5px solid var(--la-line);border-radius:0 0 16px 16px;background:var(--la-panel);box-shadow:0 8px 20px rgba(0,0,0,.35)}
+.la-hud-top{display:flex;align-items:center;gap:8px;min-width:0}
+.la-hud-t{flex:1;min-width:64px;display:grid;line-height:1.25}.la-hud-t b{white-space:nowrap}.la-hud-t span{font-size:12px;color:var(--la-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.la-me{display:inline-flex;flex:none}
+.la-ico{flex:none;display:grid;place-items:center;width:42px;height:42px;padding:0;border:0;border-radius:12px;background:var(--la-raise);color:var(--la-ink);cursor:pointer}
+.la-ico.on{background:var(--la-gold);color:#1d1b3a}
+.la-ap{display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:800;color:var(--la-ink)}.la-ap-label{font-size:11px;line-height:1}.la-pips{display:flex;gap:4px}
+.la-ap i{width:12px;height:12px;border-radius:50%;background:var(--la-gold)}.la-ap i.off{background:#3a3570}
+.la-hres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.la-hr{display:flex;align-items:center;gap:5px;min-width:0;padding:4px 8px;border-radius:10px;background:var(--la-raise);font-size:13px}
+.la-hr-ic{display:inline-flex;flex:none}.la-hr-ic svg{width:16px;height:16px}
+@media (max-width:699px){.la-hr-n{display:none}.la-hud-t span{display:none}.la-ap-label{display:none}}
+.la-hr-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--la-soft);font-size:12px}
+.la-hr b{margin-left:auto;font-size:15px;color:#fff;font-variant-numeric:tabular-nums}.la-hr small{color:#7ccf5a;font-size:11px;font-weight:800}
+.la-nav{position:sticky;bottom:0;z-index:6;display:grid;gap:6px;margin:0 -2px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border:1.5px solid var(--la-line);border-radius:16px 16px 0 0;background:#14113a;box-shadow:0 -8px 20px rgba(0,0,0,.35)}
+.la-nav.confirm{border-color:#ff9a5c}
+.la-navhint{margin:0;font-size:13px;font-weight:700;color:#ffcf9a;text-align:center}
+.la-nav-row{display:flex;align-items:stretch;gap:6px}
+.la-tabs{flex:1;display:flex;gap:2px;min-width:0}
+.la-tabbtn{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:52px;padding:2px;border:0;border-radius:12px;background:transparent;color:var(--la-soft);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.la-tabbtn.on{background:var(--la-raise);color:var(--la-ink)}
+.la-tabbtn i{display:inline-flex}
+.la-dot{position:absolute;top:3px;right:calc(50% - 22px);min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#ff5a3c;color:#fff;font-size:11px;font-style:normal;font-weight:800;line-height:16px;box-sizing:border-box}
+.la-dot:empty{min-width:10px;width:10px;height:10px;padding:0}
+.la-ready{flex:none;min-width:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1.2}.la-ready b{font-size:17px}.la-ready small{font-size:11px;font-weight:600}
+.la-mapwait{text-align:center;padding:40px 0}
+.la-alert{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:46px;padding:8px 12px;border:1.5px solid var(--la-gold);border-radius:12px;background:rgba(201,162,39,.14);color:var(--la-ink);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.la-alert span{flex:none;font-weight:800}
+.la-tribeline{display:grid;gap:6px;padding:10px 12px;border:1.5px solid var(--la-line);border-radius:14px;background:var(--la-panel)}
+.la-tribeline-row{display:flex;align-items:center;gap:10px}.la-tribeline-t{flex:1;min-width:0;display:grid;line-height:1.3}.la-tribeline-t span{font-size:12px;color:var(--la-soft)}
+.la-small{min-height:38px;padding:4px 12px;font-size:13px}
+.la-block{display:grid;gap:8px}
+.la-block-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.la-block-h b{color:var(--la-ink);font-size:15px}.la-block-h span{font-size:12px;color:var(--la-soft)}
+.la-slots2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.la-slot2{display:flex;align-items:center;gap:8px;min-height:72px;padding:8px 10px;border:1.5px solid var(--la-line);border-radius:14px;background:var(--la-raise);color:#ece8ff;font:inherit;text-align:left;cursor:pointer}
+.la-slot2:not(:disabled):hover{border-color:var(--la-gold)}
+.la-slot2.empty{justify-content:center;flex-direction:column;gap:0;border-style:dashed;background:transparent;color:var(--la-ink)}.la-slot2.empty small{color:var(--la-soft)}
+.la-slot2-t{display:grid;min-width:0;line-height:1.3}.la-slot2-t b{font-size:15px}.la-slot2-t small{font-size:12px;color:var(--la-soft)}
+.la-slot2 .la-bart.sm svg{width:44px}.la-slot2:disabled{cursor:default;opacity:.85}
+.la-acts2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.la-act2{display:grid;align-content:start;gap:3px;min-height:76px;padding:8px 10px;border:0;border-radius:14px;background:var(--la-raise);color:#ece8ff;font:inherit;text-align:left;cursor:pointer}
+.la-act2 b{font-size:15px}.la-act2 small{font-size:12px;color:var(--la-soft)}.la-act2 em{font-style:normal;font-size:12px;font-weight:700;color:#ffb4a8}
+.la-act2-c{display:flex;flex-wrap:wrap;gap:4px}
+.la-act2.off{background:transparent;border:1.5px dashed #5b567f;color:#bdb7dc;cursor:default}
+.la-act2:not(.off):hover{outline:1.5px solid var(--la-gold)}
+.la-market2{gap:8px;padding:10px 12px}
+.la-row-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:36px;padding:0;border:0;background:transparent;color:var(--la-ink);font:inherit;font-size:14px;cursor:pointer}.la-row-btn span{font-size:12px;color:var(--la-soft)}
+.la-herald-line{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:14px;background:#1a1840;color:#ece8ff;font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.la-herald-line b{color:var(--la-ink)}
+.la-sheetwrap{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.la-scrim{position:absolute;inset:0;border:0;padding:0;background:rgba(5,4,15,.62);cursor:pointer}
+.la-sheet{position:relative;box-sizing:border-box;width:100%;max-width:560px;max-height:88vh;overflow:auto;padding:8px 16px calc(16px + env(safe-area-inset-bottom));border-top:1.5px solid var(--la-gold);border-radius:22px 22px 0 0;background:var(--la-panel);color:#ece8ff;text-align:left;display:grid;gap:10px;overscroll-behavior:contain}
+.la-sheetwrap.intro .la-sheet{max-width:720px;max-height:92vh}
+.la-sheet-grip{justify-self:center;width:44px;height:5px;border-radius:3px;background:#4a4670}
+.la-sheet-h{display:flex;align-items:center;gap:10px}.la-sheet-h>div{flex:1;min-width:0}.la-sheet-h h3{margin:0;font-size:20px;color:var(--la-ink)}.la-sheet-h p{margin:0}
+.la-opt{display:flex;align-items:center;gap:10px;width:100%;min-height:58px;padding:8px 12px;border:1.5px solid var(--la-line);border-radius:14px;background:var(--la-raise);color:#ece8ff;font:inherit;text-align:left;cursor:pointer}
+.la-opt.primary{border-color:var(--la-gold);background:rgba(201,162,39,.2)}
+.la-opt.off{background:transparent;border-style:dashed;border-color:#5b567f;color:#bdb7dc;cursor:default}
+.la-opt-t{flex:1;min-width:0;display:grid;line-height:1.35}.la-opt-t b{font-size:15px}.la-opt-t small{font-size:12px;color:var(--la-soft)}
+.la-opt-c{flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;max-width:48%}.la-opt-c em{flex-basis:100%;text-align:right;font-style:normal;font-size:12px;font-weight:700;color:#ffb4a8}
+.la-note{margin:0;padding:10px 12px;border-radius:12px;background:#1a1840;font-size:13px;line-height:1.6;color:var(--la-soft)}
+.la-intro-go{width:100%;min-height:50px;font-size:17px}
+.la-sheet .la-herald{border:0;padding:0;background:transparent}
+@media (min-width:700px){.la-sheetwrap{align-items:center}.la-sheet{border:1.5px solid var(--la-gold);border-radius:20px}}
+.la.wide .la-hres{grid-template-columns:repeat(6,minmax(0,1fr))}
+.la-main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(380px,1fr);gap:14px;align-items:start}
+.la-side{display:grid;gap:14px;min-width:0}
+.la-mapslot{position:sticky;top:122px;height:calc(100vh - 140px);min-height:460px;border:1.5px solid var(--la-line);border-radius:16px;overflow:hidden;background:#07061a}
+.la-mapview.docked{position:absolute;inset:0;z-index:1;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+.la-mapview.docked .la-mv-bar{grid-column:1;justify-content:flex-end}.la-mapview.docked .la-mv-info,.la-mapview.docked .la-mv-ap{display:none}
+.la-side .la-grid.two{grid-template-columns:minmax(0,1fr)}
+.la-mapview.docked .la-mv-sheet{grid-column:1;grid-row:3;max-height:34vh;border-left:0;border-top:1.5px solid #c9a227}
+.la-mapview:not(.docked){bottom:calc(70px + env(safe-area-inset-bottom))}
+html.la-noscroll .la-nav{position:fixed;left:0;right:0;bottom:0;margin:0;z-index:57;border-radius:0}
 .la-tag{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;font-style:normal;font-size:12px;font-weight:800}
 .la-tag.ally{background:#2a5f50;color:#c8ffe0}.la-tag.traitor{background:#8a2020;color:#fff}
 .la-diplo{display:grid;gap:10px}
@@ -472,7 +530,6 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
       ui.endSeen = ctx.round;
       ui.tab = 'score';
     }
-    const tab = ui.tab === 'score' ? 'score' : 'board';
 
     const root = H('div', { class: 'la' });
     const send = mv => {
@@ -485,38 +542,75 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
       game.render(el, Object.assign({}, ctx, { prev: s, prevMoves: ctx.moves }));
     };
 
-    // ---------- หัว: รอบ บท และเวลา ----------
+    // ---------- โครงหน้าจอ: แถบบน (ทรัพยากร) / เนื้อหาตามแท็บ / แถบล่าง (แท็บ + พร้อม) ----------
+    // จอกว้าง: แผนที่อยู่ซ้ายตลอด แผงคำสั่งอยู่ขวา  มือถือ: แผนที่เป็นแท็บหนึ่งที่เปิดเต็มจอ
+    ui.redraw = redraw;
+    watchWide();
+    watchEscape();
+    const wide = isWide();
+    let tab = ui.tab;
+    if (!TAB_LIST.includes(tab)) tab = 'city';
+    if (wide && tab === 'map') tab = 'city';
+    if (!me && (tab === 'city' || tab === 'cards')) tab = 'diplo';
+    if (!s.map && tab === 'map') tab = 'city';
+    ui.tab = tab;
+    const old = prev && prev.players && prev.players[mk] && !prev.players[mk].hidden ? prev.players[mk] : null;
+    const canAct = playing && !ready;
+    const needEvent = !!(me && playing && !ready && s.event && me.eventChoice == null);
+    const incoming = me ? (s.offers || []).filter(o => o.to === mk).length + (s.invites || []).filter(x => x.to === mk).length : 0;
+
+    // ---------- แถบบน: รอบ เวลา แอ็กชัน และทรัพยากร ----------
     const ch = CHAPTERS[Math.min(s.round, CHAPTERS.length) - 1];
-    const timer = H('div', { class: 'la-timer', role: 'timer', 'aria-live': 'off' });
-    const head = H('div', { class: 'la-head' },
-      H('div', { class: 'la-round' }, ended ? 'จบ Season 1' : `รอบ ${s.round}/${s.maxRounds}`),
-      H('div', { class: 'la-chapter' }, H('b', {}, ended ? 'The First Revelation' : ch.title), H('span', {}, ended ? 'World Core เปิดออกเพียงเสี้ยวเดียว' : ch.text)),
-      playing ? timer : null,
-      me ? H('div', { class: 'la-me', title: 'เผ่าที่คุณกำลังคุม' }, H('span', { class: 'la-emb', html: emblem(me.tribe, 22) }), `${look(me.tribe).th} · ${me.name}`) : null);
+    const timer = H('span', { class: 'la-timer', role: 'timer', 'aria-live': 'off' });
+    const income = me ? E.production(me, s) : null;
+    const resBar = me ? H('div', { class: 'la-hres', 'data-tour': 'res' }, RESOURCES.map(r => {
+      const num = H('b', {}, String(me.res[r]));
+      if (old && old.res && old.res[r] !== me.res[r] && !fx.reduced()) fx.countUp(num, old.res[r], me.res[r]);
+      return H('div', { class: 'la-hr', title: `${RESOURCE_LABELS[r]} ได้เพิ่ม ${income[r]} ตอนจบรอบ` },
+        H('span', { class: 'la-hr-ic', html: ICON[r] }), H('span', { class: 'la-hr-n' }, RESOURCE_LABELS[r]), num,
+        income[r] ? H('small', {}, `+${income[r]}`) : null);
+    })) : null;
+    const scoreOn = tab === 'score';
+    const head = H('header', { class: 'la-hud' },
+      H('div', { class: 'la-hud-top' },
+        me ? H('span', { class: 'la-emb la-me', title: `เผ่าที่คุณกำลังคุม: ${look(me.tribe).th} · ${me.name}`, html: emblem(me.tribe, 32) }) : null,
+        H('div', { class: 'la-hud-t' }, H('b', { class: 'la-round' }, ended ? 'จบ Season 1' : `รอบ ${s.round}/${s.maxRounds}`), H('span', {}, ended ? 'The First Revelation' : ch.title)),
+        playing ? timer : null,
+        me && playing ? H('span', { class: 'la-ap', 'aria-label': `เหลือ ${me.ap} แอ็กชัน` }, H('span', { class: 'la-ap-label' }, 'แอ็กชัน'),
+          H('span', { class: 'la-pips' }, Array.from({ length: Math.max(AP_PER_ROUND, me.ap) }, (_, i) => H('i', { class: i < me.ap ? '' : 'off' })))) : null,
+        H('button', { class: 'la-ico', type: 'button', 'data-act': 'intro', 'aria-label': 'อ่านเรื่องของรอบนี้', title: 'เรื่องของรอบนี้', html: BOOK_ICON, onclick: () => { ui.introOpen = true; redraw(); } }),
+        H('button', {
+          class: 'la-ico' + (scoreOn ? ' on' : ''), type: 'button', 'data-act': 'score', 'aria-label': 'คะแนนและพงศาวดาร', title: 'คะแนนและพงศาวดาร',
+          'aria-pressed': String(scoreOn), html: TROPHY_ICON,
+          onclick: () => { if (scoreOn) ui.tab = ui.lastTab || 'city'; else { ui.lastTab = tab; ui.tab = 'score'; } redraw(); },
+        })),
+      resBar);
     // โหมดทดลองเล่นสลับไปคุมเผ่าอื่นได้ บอกให้รู้ทุกครั้งที่เปลี่ยน
     if (me && ui.lastMk && ui.lastMk !== mk && playing) ctx.toast(`ตอนนี้คุณคุมเผ่า${look(me.tribe).th} (${me.name})`);
     ui.lastMk = me ? mk : ui.lastMk;
 
-    // ---------- แท็บ ----------
-    const needEvent = me && playing && !ready && s.event && me.eventChoice == null;
-    const tabs = H('div', { class: 'la-tabs', role: 'tablist' },
-      [['board', 'กระดาน', needEvent && tab !== 'board'], ['score', 'คะแนน', false]]
-        .filter(Boolean)
-        .map(([id, label, badge]) => H('button', {
-          class: 'la-tab' + (tab === id ? ' on' : ''),
-          type: 'button',
-          role: 'tab',
-          'aria-selected': String(tab === id),
-          onclick: () => { ui.tab = id; ui.picking = null; redraw(); },
-        }, label, badge ? H('i', { class: 'la-badge', 'aria-label': 'ยังไม่ได้เลือกตอบการ์ดโลก' }) : null)));
-
+    // ---------- เนื้อหาตามแท็บ ----------
     let screen;
-    if (tab === 'board') screen = boardScreen(s, ctx, me, mk, playing && !ready, send, redraw);
-    // จบเกม: ผู้ดำเนินเกมประกาศผลอยู่บนหน้าคะแนนด้วย
-    else screen = ended ? H('div', { class: 'la-grid' }, heraldPanel(s, ctx, me, mk, redraw), scoreScreen(s, ctx, me, mk, ended, redraw)) : scoreScreen(s, ctx, me, mk, ended, redraw);
+    if (tab === 'city') screen = cityTab(s, ctx, me, mk, canAct, send, redraw, { needEvent, incoming, old });
+    else if (tab === 'cards') screen = cardsTab(s, ctx, me, mk, canAct, send, old);
+    else if (tab === 'diplo') screen = diploTab(s, ctx, me, mk, canAct, send, redraw);
+    else if (tab === 'score') screen = ended ? H('div', { class: 'la-grid' }, heraldPanel(s, ctx, me, mk, redraw), scoreScreen(s, ctx, me, mk, ended, redraw)) : scoreScreen(s, ctx, me, mk, ended, redraw);
+    else screen = H('p', { class: 'la-soft la-mapwait' }, 'กำลังเปิดแผนที่…');
 
-    // ---------- แถบล่าง: แอ็กชันและปุ่มพร้อม ----------
-    let dock = null;
+    // ---------- แถบล่าง: แท็บ และปุ่มพร้อม ----------
+    const cardsLeft = me && playing && !me.playedAction ? me.hand.length : 0;
+    const dots = { map: 0, city: needEvent ? 1 : 0, cards: cardsLeft, diplo: incoming, score: 0 };
+    const tabs = H('div', { class: 'la-tabs', role: 'tablist' }, (wide ? WIDE_TABS : PHONE_TABS).filter(id => s.map || id !== 'map').map(id => H('button', {
+      class: 'la-tabbtn' + (tab === id ? ' on' : ''),
+      type: 'button',
+      role: 'tab',
+      'data-tab': id,
+      'aria-selected': String(tab === id),
+      onclick: () => { if (id !== 'score') ui.lastTab = id; ui.tab = id; ui.sheet = null; redraw(); },
+    }, H('i', { 'aria-hidden': 'true', html: TAB_ICON[id] }), H('span', {}, TAB_LABEL[id]),
+    dots[id] && tab !== id ? H('em', { class: 'la-dot', 'aria-label': id === 'cards' ? `เล่นการ์ดได้อีก ${dots[id]} ใบ` : 'มีเรื่องรอคุณอยู่' }, id === 'city' ? '' : String(dots[id])) : null)));
+    let readyBtn = null;
+    let hint = null;
     if (me && playing) {
       const waiting = Object.keys(s.players).filter(k => !(s.ready || {})[k]).length;
       // กดพร้อมทั้งที่ยังเหลือแอ็กชันหรือยังไม่ตอบการ์ดโลก ต้องกดยืนยันอีกครั้ง กันกดพลาด
@@ -524,43 +618,65 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
       const confirming = !ready && ui.confirmReady === confirmTag;
       const needsConfirm = !ready && (me.ap > 0 || needEvent);
       const left = [me.ap > 0 ? `ยังเหลือ ${me.ap} แอ็กชัน` : '', needEvent ? 'ยังไม่ได้ตอบการ์ดโลก' : ''].filter(Boolean).join(' และ');
-      const hint = ready ? `รออีก ${waiting} เผ่า`
-        : confirming ? `${left} กดอีกครั้งเพื่อยืนยัน`
-          : needEvent ? 'ยังไม่ได้ตอบการ์ดโลก (ถ้าไม่เลือกจะได้ตัวเลือกสุดท้าย)' : 'สั่งงานเสร็จแล้วกดพร้อม';
-      dock = H('div', { class: 'la-dock' + (confirming ? ' confirm' : '') },
-        s.map ? H('button', { class: 'btn ghost light la-btn la-mapbtn', type: 'button', onclick: () => openMap() }, H('i', { 'aria-hidden': 'true', html: MAP_ICON }), 'แผนที่') : null,
-        H('div', { class: 'la-ap', 'aria-label': `เหลือ ${me.ap} แอ็กชัน` },
-          H('span', { class: 'la-ap-label' }, 'แอ็กชัน'), H('span', { class: 'la-pips' }, Array.from({ length: Math.max(AP_PER_ROUND, me.ap) }, (_, i) => H('i', { class: i < me.ap ? '' : 'off' })))),
-        H('p', { class: 'la-soft', role: confirming ? 'alert' : null }, hint),
-        H('button', {
-          class: ready ? 'btn ghost light la-btn' : 'btn sun la-btn',
-          type: 'button',
-          onclick: () => {
-            if (ready) return send({ type: 'unready' });
-            if (needsConfirm && !confirming) {
-              ui.confirmReady = confirmTag;
-              sfx.play('alert');
-              redraw();
-              return;
-            }
-            ui.confirmReady = null;
-            send({ type: 'ready' });
-          },
-        }, ready ? 'ยกเลิกพร้อม' : confirming ? 'ยืนยันพร้อม' : 'พร้อมแล้ว'));
+      if (confirming) hint = H('p', { class: 'la-navhint', role: 'alert' }, `${left} กดพร้อมอีกครั้งเพื่อยืนยัน`);
+      readyBtn = H('button', {
+        class: (ready ? 'btn ghost light' : 'btn sun') + ' la-btn la-ready',
+        type: 'button',
+        onclick: () => {
+          if (ready) return send({ type: 'unready' });
+          if (needsConfirm && !confirming) {
+            ui.confirmReady = confirmTag;
+            sfx.play('alert');
+            redraw();
+            return;
+          }
+          ui.confirmReady = null;
+          send({ type: 'ready' });
+        },
+      }, H('b', {}, ready ? 'ยกเลิกพร้อม' : confirming ? 'ยืนยันพร้อม' : 'พร้อม'), ready ? H('small', {}, `รออีก ${waiting} เผ่า`) : null);
     }
+    const dock = H('nav', { class: 'la-nav la-dock' + (hint ? ' confirm' : ''), 'aria-label': 'เมนูเกม' }, hint, H('div', { class: 'la-nav-row' }, tabs, readyBtn));
 
-    root.append(head, tabs, screen, dock || '');
+    // ---------- หน้าต่างลอย: ตัวเลือกอาคาร และเรื่องต้นรอบ ----------
+    const introTag = `${ctx.round}:${s.round}`;
+    if (me && playing && ui.introFor !== introTag && !tour.on && (s.round > 1 || tourSeen())) {
+      ui.introFor = introTag;
+      ui.introOpen = true;
+    }
+    if (ui.sheet && (!me || !canAct || tab !== 'city')) ui.sheet = null;
+    const sheet = ui.sheet && me ? buildingSheet(s, me, mk, canAct, send, redraw) : null;
+    const intro = ui.introOpen && !tour.on ? introModal(s, ctx, me, mk, canAct, send, redraw) : null;
+
+    const mapSlot = wide && s.map ? H('div', { class: 'la-mapslot', 'data-tour': 'map' }) : null;
+    root.classList.toggle('wide', wide);
+    if (wide) root.append(head, H('div', { class: 'la-main' }, mapSlot, H('div', { class: 'la-side' }, screen, dock)), sheet || '', intro || '');
+    else root.append(head, screen, dock, sheet || '', intro || '');
     el.append(root);
     playSounds(prev, s, mk);
 
-    // แผนที่ใหญ่อยู่นอกหน้าเกม (เต็มจอ) จึงวาดใหม่แยก โดยคงตำแหน่งซูมไว้
-    mapUI.live = { s, me, mk, canAct: playing && !ready, send, redraw, ended };
-    if (mapUI.open) drawMap();
+    // แผนที่: จอกว้างฝังอยู่ซ้ายมือ มือถือเปิดเต็มจอเมื่ออยู่แท็บแผนที่ (คงตำแหน่งซูมไว้)
+    mapUI.live = { s, me, mk, canAct, send, redraw, ended };
+    if (mapSlot) {
+      requestAnimationFrame(() => {
+        if (!mapSlot.isConnected) return;
+        // จอกว้าง: เลื่อนหน้าให้เกมเต็มจอครั้งแรกของแต่ละเกม แผนที่จะได้เห็นครบ
+        if (ui.scrolledFor !== ctx.round) {
+          ui.scrolledFor = ctx.round;
+          const top = root.getBoundingClientRect().top + window.scrollY - 8;
+          if (top > window.scrollY + 40) window.scrollTo({ top, behavior: 'auto' });
+        }
+        dockMap(mapSlot);
+      });
+    }
+    else {
+      if (mapUI.docked) undockMap();
+      if (tab === 'map' && s.map) { if (!mapUI.open) openMap(); else drawMap(); } else if (mapUI.open) closeMap();
+    }
 
     // ผู้ดำเนินเกม: เล่นครั้งแรกเปิดบทสอนให้เอง รอบใหม่อ่านสารให้ฟัง (ถ้าเปิดเสียงพูดไว้)
     tour.state = s;
     tour.mk = mk;
-    tour.redraw = () => { ui.tab = 'board'; redraw(); };
+    tour.redraw = () => redraw();
     if (me && playing && s.round === 1 && !tourSeen() && !tour.auto) {
       tour.auto = true;
       ctx.after(() => openTour(0));
@@ -585,7 +701,8 @@ html.la-noscroll,html.la-noscroll body{overflow:hidden}
           return;
         }
         const left = Math.max(0, (s.deadline || 0) - Date.now());
-        timer.textContent = 'เหลือ ' + mmss(left);
+        timer.textContent = mmss(left);
+        timer.setAttribute('aria-label', 'เหลือเวลา ' + mmss(left));
         const mt = mapUI.open && mapUI.el && mapUI.el.querySelector('.la-mv-time');
         if (mt) mt.textContent = 'เหลือ ' + mmss(left);
         timer.classList.toggle('low', left < 60000);
@@ -663,7 +780,8 @@ function capitalInfo(p, mk) {
     p.lastAction && ACTION_BY_ID[p.lastAction] ? H('p', { class: 'la-soft' }, `รอบก่อนเล่นการ์ด ${ACTION_BY_ID[p.lastAction].th}`) : null);
 }
 
-function boardScreen(s, ctx, me, mk, canAct, send, redraw) {
+// ---------- แท็บการทูต: เผ่าทั้งหมด ข้อเสนอค้าขาย และพันธมิตร ----------
+function diploTab(s, ctx, me, mk, canAct, send, redraw) {
   const list = H('ul', { class: 'la-players' }, Object.values(s.players).map(p => {
     const pl = ctx.players[seatOf(p.seat)] || {};
     const L = look(p.tribe);
@@ -676,24 +794,63 @@ function boardScreen(s, ctx, me, mk, canAct, send, redraw) {
         p.traitor ? H('i', { class: 'la-tag traitor' }, 'ผู้ทรยศ') : null)),
       H('span', { class: 'la-pts', title: 'คะแนนที่เปิดเผย' }, String(publicScore(p).total)));
   }));
-  // แผนที่ย่อ: แตะเพื่อเปิดแผนที่ใหญ่เต็มจอ
-  const mini = s.map ? H('button', { class: 'la-minimap', type: 'button', 'aria-label': 'เปิดแผนที่ใหญ่', onclick: () => openMap() },
-    H('div', { html: hexBoardSvg(s.map, boardView(s, me, mk)) }),
-    H('span', { class: 'la-minimap-cta' }, 'แตะเพื่อเปิดแผนที่')) : null;
-  const top = H('div', { class: 'la-grid two' },
-    H('div', { class: 'la-grid' },
-      mini,
-      H('p', { class: 'la-soft' }, 'ทุกเผ่าอยู่บนกระดานเดียวกัน ช่องม่วงคือหมอกที่ยังไม่มีใครสำรวจ ขอบสีคือดินแดนที่ยึดไว้')),
-    H('div', { class: 'la-grid' },
-      storyPanel(s, me),
-      eventCard(s, me, mk, canAct, send),
-      H('section', { class: 'la-card' }, H('h3', {}, 'ผู้ปกครองทั้งหมด'), list,
-        H('p', { class: 'la-soft' }, 'คะแนนของเผ่าอื่นไม่รวมหมวดเศรษฐกิจ เพราะทองเป็นความลับ'))));
-  return H('div', { class: 'la-grid' }, heraldPanel(s, ctx, me, mk, redraw), top, me ? cityScreen(s, ctx, me, mk, canAct, send, redraw) : null);
+  return H('div', { class: 'la-grid' },
+    me && s.offers ? diplomacySection(s, ctx, me, mk, canAct, send, redraw) : null,
+    H('section', { class: 'la-card' }, H('h3', {}, 'ผู้ปกครองทั้งหมด'), list,
+      H('p', { class: 'la-soft' }, 'คะแนนของเผ่าอื่นไม่รวมหมวดเศรษฐกิจ เพราะทองเป็นความลับ')));
 }
 
 // ---------- แผนที่: ข้อมูลที่ใช้วาดกระดาน ----------
 const MAP_ICON = '<svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 3v12M13 5v12" stroke="currentColor" stroke-width="1.5"/></svg>';
+
+// แท็บของเกม: มือถือมีแท็บแผนที่ จอกว้างแผนที่อยู่ซ้ายตลอดจึงมีแท็บคะแนนแทน
+const TAB_LIST = ['map', 'city', 'cards', 'diplo', 'score'];
+const PHONE_TABS = ['map', 'city', 'cards', 'diplo'];
+const WIDE_TABS = ['city', 'cards', 'diplo', 'score'];
+const TAB_LABEL = { map: 'แผนที่', city: 'เมือง', cards: 'การ์ด', diplo: 'การทูต', score: 'คะแนน' };
+const svgIcon = body => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const TAB_ICON = {
+  map: svgIcon('<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>'),
+  city: svgIcon('<path d="M4 21V9l3-2 3 2V5l2-2 2 2v4l3-2 3 2v12z"/><path d="M10 21v-5h4v5"/>'),
+  cards: svgIcon('<rect x="7" y="4" width="12" height="16" rx="2"/><path d="M4 7v11a2 2 0 0 0 2 2"/>'),
+  diplo: svgIcon('<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M3 20a5 5 0 0 1 10 0M11 20a5 5 0 0 1 10 0"/>'),
+  score: svgIcon('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/>'),
+};
+const BOOK_ICON = svgIcon('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/>');
+const TROPHY_ICON = TAB_ICON.score;
+const WIDE_Q = '(min-width: 1000px)';
+const isWide = () => typeof matchMedia === 'function' && matchMedia(WIDE_Q).matches;
+let wideWatched = false;
+// Esc ปิดแผ่นตัวเลือกหรือหน้าต่างต้นรอบ แม้โฟกัสไม่ได้อยู่ในนั้น
+let escWatched = false;
+function watchEscape() {
+  if (escWatched || typeof window === 'undefined') return;
+  escWatched = true;
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || tour.on || !document.querySelector('.la .la-sheetwrap')) return;
+    if (ui.sheet) ui.sheet = null; else ui.introOpen = false;
+    if (ui.redraw) ui.redraw();
+  });
+}
+
+function watchWide() {
+  if (wideWatched || typeof matchMedia !== 'function') return;
+  wideWatched = true;
+  matchMedia(WIDE_Q).addEventListener('change', () => { if (ui.redraw && document.querySelector('.la')) ui.redraw(); });
+}
+
+// ทรัพยากรที่ยังขาด เช่น "ขาดไม้ 1" (บอกชัดกว่า "ทรัพยากรไม่พอ")
+function whyNot(s, mk, order, v) {
+  if (v.ok) return '';
+  if (v.code === 'cost') {
+    const q = E.quote(s, mk, order);
+    const p = s.players[mk];
+    const back = q.refund || {};
+    const need = Object.entries(q.cost || {}).map(([r, n]) => [r, n - p.res[r] - (back[r] || 0)]).filter(([, n]) => n > 0);
+    if (need.length) return 'ขาด' + need.map(([r, n]) => `${RESOURCE_LABELS[r]} ${n}`).join(' ');
+  }
+  return v.message;
+}
 
 function boardView(s, me, mk, extra = {}) {
   const tribeOf = seat => (s.players[seat] ? s.players[seat].tribe : null);
@@ -720,17 +877,34 @@ function boardView(s, me, mk, extra = {}) {
 }
 
 // ---------- แผนที่ใหญ่เต็มจอ: เปิดปิดเหมือนกระเป๋า ----------
-const mapUI = { open: false, el: null, port: null, stage: null, sheet: null, bar: null, view: null, sel: null, army: null, live: null, watch: null, fitK: 1 };
+const mapUI = { open: false, docked: false, size: null, pendingSel: null, el: null, port: null, stage: null, sheet: null, bar: null, view: null, sel: null, army: null, live: null, watch: null, fitK: 1 };
 
 function openMap(tileId = null) {
   const live = mapUI.live;
   if (!live || !live.s.map) return;
+  // จอกว้างแผนที่เปิดอยู่แล้วด้านซ้าย แค่เลือกช่อง / มือถือไปที่แท็บแผนที่
+  if (mapUI.docked) {
+    mapUI.sel = tileId;
+    drawMap();
+    return;
+  }
+  if (ui.tab !== 'map' && ui.redraw) {
+    ui.tab = 'map';
+    mapUI.pendingSel = tileId;
+    ui.redraw();
+    return;
+  }
+  if (tileId == null && mapUI.pendingSel != null) { tileId = mapUI.pendingSel; }
+  mapUI.pendingSel = null;
   mapUI.open = true;
   mapUI.army = null;
   mapUI.sel = tileId;
   if (!mapUI.el) buildMapShell();
+  mapUI.el.classList.remove('docked');
+  mapUI.el.setAttribute('aria-modal', 'true');
   document.body.append(mapUI.el);
   document.documentElement.classList.add('la-noscroll');
+  mapUI.el.focus({ preventScroll: true });
   sfx.play('page');
   drawMap();
   requestAnimationFrame(() => {
@@ -741,28 +915,59 @@ function openMap(tileId = null) {
   clearInterval(mapUI.watch);
   // ออกจากเกมไปแล้วให้ปิดแผนที่เอง
   mapUI.watch = setInterval(() => { if (!document.querySelector('.la')) closeMap(); }, 700);
-  const close = mapUI.el.querySelector('[data-m="close"]');
-  if (close) close.focus({ preventScroll: true });
 }
 
-function closeMap() {
-  if (!mapUI.open) return;
+// จอกว้าง: ฝังแผนที่ไว้ในช่องด้านซ้าย (element เดิม ตำแหน่งซูมเดิม)
+function dockMap(slot) {
+  const live = mapUI.live;
+  if (!live || !live.s.map) return;
+  if (!mapUI.el) buildMapShell();
+  if (mapUI.open && !mapUI.docked) closeMap(true);
+  mapUI.docked = true;
+  mapUI.open = true;
+  mapUI.el.classList.add('docked');
+  mapUI.el.setAttribute('aria-modal', 'false');
+  if (mapUI.el.parentNode !== slot) slot.append(mapUI.el);
+  drawMap();
+  const r = mapUI.port.getBoundingClientRect();
+  const size = `${Math.round(r.width)}x${Math.round(r.height)}`;
+  if (!mapUI.view || mapUI.size !== size) {
+    mapUI.size = size;
+    fitMap(null, 1);
+  }
+  applyView();
+  clearInterval(mapUI.watch);
+  mapUI.watch = setInterval(() => { if (!document.querySelector('.la')) undockMap(); }, 700);
+}
+
+function undockMap() {
+  if (!mapUI.docked) return;
+  mapUI.docked = false;
+  mapUI.open = false;
+  mapUI.army = null;
+  mapUI.view = null;
+  clearInterval(mapUI.watch);
+  if (mapUI.el) { mapUI.el.classList.remove('docked'); mapUI.el.remove(); }
+}
+
+function closeMap(quiet = false) {
+  if (!mapUI.open || mapUI.docked) return;
   mapUI.open = false;
   mapUI.army = null;
   clearInterval(mapUI.watch);
   if (mapUI.el) mapUI.el.remove();
   document.documentElement.classList.remove('la-noscroll');
-  sfx.play('whoosh');
+  if (!quiet) sfx.play('whoosh');
 }
 
 function buildMapShell() {
   const el = document.createElement('div');
   el.className = 'la-mapview';
+  el.tabIndex = -1;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', 'แผนที่ ELYNDRA');
-  el.innerHTML = `<div class="la-mv-bar"><button type="button" class="btn sun la-btn" data-m="close">กลับเมือง</button>
-<div class="la-mv-info"><b class="la-mv-round"></b><span class="la-mv-time"></span></div>
+  el.innerHTML = `<div class="la-mv-bar"><div class="la-mv-info"><b class="la-mv-round"></b><span class="la-mv-time"></span></div>
 <div class="la-mv-ap" aria-live="polite"></div>
 <div class="la-mv-zoom"><button type="button" class="btn ghost light la-btn" data-m="out" aria-label="ซูมออก">−</button><button type="button" class="btn ghost light la-btn" data-m="in" aria-label="ซูมเข้า">+</button><button type="button" class="btn ghost light la-btn" data-m="fit" aria-label="ดูทั้งแผนที่">⤢</button></div></div>
 <div class="la-mv-port"><div class="la-mv-stage"></div></div><div class="la-mv-sheet" aria-live="polite"></div>`;
@@ -773,13 +978,13 @@ function buildMapShell() {
   el.addEventListener('click', e => {
     const b = e.target.closest('[data-m]');
     if (!b) return;
-    if (b.dataset.m === 'close') closeMap();
+    if (b.dataset.m === 'close') leaveMap();
     else if (b.dataset.m === 'fit') { fitMap(null, 1); applyView(true); }
     else zoomBy(b.dataset.m === 'in' ? 1.35 : 1 / 1.35);
   });
   el.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (mapUI.army) { mapUI.army = null; drawMap(); } else closeMap();
+      if (mapUI.army) { mapUI.army = null; drawMap(); } else leaveMap();
     }
   });
   // ลากเพื่อเลื่อน สองนิ้วเพื่อซูม แตะเพื่อเลือกช่อง
@@ -832,7 +1037,14 @@ function buildMapShell() {
     const r = port.getBoundingClientRect();
     zoomTo(mapUI.view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
-  window.addEventListener('resize', () => { if (mapUI.open) applyView(); });
+  window.addEventListener('resize', () => { if (mapUI.open && mapUI.view) applyView(); });
+}
+
+// ออกจากแผนที่บนมือถือ = กลับแท็บเมือง
+function leaveMap() {
+  if (mapUI.docked) return;
+  ui.tab = 'city';
+  if (ui.redraw) ui.redraw(); else closeMap();
 }
 
 function fitMap(center = null, zoom = 1) {
@@ -1006,21 +1218,21 @@ function mapSheet(s, me, mk) {
 // ---------- ผู้ดำเนินเกมและผู้ส่งสาร ----------
 const TIP_ICON = { warn: '⚠', tip: '➜', info: '•' };
 
-function heraldPanel(s, ctx, me, mk, redraw) {
+function heraldPanel(s, ctx, me, mk, redraw, inModal = false) {
   const b = roundBrief(s, mk);
   // รอบใหม่กางสารออกให้อ่านเสมอ
   if (ui.heraldRound !== `${ctx.round}:${s.round}`) {
     ui.heraldRound = `${ctx.round}:${s.round}`;
     ui.herald = true;
   }
-  const open = ui.herald;
+  const open = inModal || ui.herald;
   const ms = b.messenger;
   const speaker = (id, name, title, body) => H('div', { class: 'la-speaker' + (id === 'master' ? ' master' : '') },
     H('div', { class: 'la-face', html: portrait(id, { size: 60 }) }),
     H('div', { class: 'la-bubble' }, H('div', { class: 'la-who-says' }, H('b', {}, name), H('span', {}, title)), body));
 
   const tools = H('div', { class: 'la-herald-tools' },
-    me && s.phase === 'plan' ? H('button', { class: 'btn ghost light la-btn', type: 'button', onclick: () => openTour(0) }, 'สอนวิธีเล่น') : null,
+    me && s.phase === 'plan' ? H('button', { class: 'btn ghost light la-btn', type: 'button', onclick: () => { ui.introOpen = false; openTour(0); } }, 'สอนวิธีเล่น') : null,
     voice.ok ? H('button', {
       class: 'btn ghost light la-btn',
       type: 'button',
@@ -1031,7 +1243,7 @@ function heraldPanel(s, ctx, me, mk, redraw) {
         redraw();
       },
     }, voice.on ? 'ปิดเสียงพูด' : 'อ่านออกเสียง') : null,
-    H('button', { class: 'btn ghost light la-btn', type: 'button', 'aria-expanded': String(open), onclick: () => { ui.herald = !open; redraw(); } }, open ? 'ย่อ' : 'อ่านสาร'));
+    inModal ? null : H('button', { class: 'btn ghost light la-btn', type: 'button', 'aria-expanded': String(open), onclick: () => { ui.herald = !open; redraw(); } }, open ? 'ย่อ' : 'อ่านสาร'));
 
   if (!open) {
     const first = ms ? (ms.tips[0] ? ms.tips[0].text : ms.hello) : b.master[0];
@@ -1091,7 +1303,8 @@ function openTour(i = 0) {
   tour.steps = tutorialSteps(tour.state, tour.mk);
   tour.i = Math.max(0, Math.min(i, tour.steps.length - 1));
   tour.on = true;
-  if (ui.tab !== 'board' && tour.redraw) tour.redraw();
+  ui.introOpen = false;
+  if (tour.redraw) tour.redraw();
   if (!tour.el) {
     tour.el = document.createElement('div');
     tour.el.className = 'la-tour';
@@ -1130,18 +1343,24 @@ function closeTour() {
   try { window.localStorage.setItem(TOUR_KEY, '1'); } catch (e) { /* ไม่เป็นไร */ }
   if (tour.el) tour.el.remove();
   if (voice.ok) window.speechSynthesis.cancel();
+  // จบบทสอนแล้วกลับหน้าเมือง และเปิดเรื่องต้นรอบ
+  if (tour.redraw && document.querySelector('.la')) { ui.tab = 'city'; tour.redraw(); }
 }
 
 function tourTarget(step) {
   if (!step.target) return null;
-  const el = document.querySelector('.la ' + step.target);
+  const el = document.querySelector(step.target.split(',').map(t => '.la ' + t.trim()).join(', '));
   return el && el.getClientRects().length ? el : null;
 }
 
 function showStep(scroll) {
   // ขั้นที่ไม่มีของให้ดู (เช่น คนดูไม่มีเมือง) ข้ามไปเลย
   let step = tour.steps[tour.i];
-  while (step && step.target && !tourTarget(step) && tour.i < tour.steps.length - 1) step = tour.steps[++tour.i];
+  const goTab = st => {
+    if (st && st.tab && ui.tab !== st.tab && tour.redraw) { ui.tab = st.tab; ui.sheet = null; tour.redraw(); }
+  };
+  goTab(step);
+  while (step && step.target && !tourTarget(step) && tour.i < tour.steps.length - 1) { step = tour.steps[++tour.i]; goTab(step); }
   if (!step) return closeTour();
   const who = step.who === 'master' ? MASTER : MESSENGERS[step.who] || MASTER;
   const last = tour.i === tour.steps.length - 1;
@@ -1199,132 +1418,195 @@ function placeTour() {
 // ---------- หน้าเมือง ----------
 const owned = (p, type) => p.slots.filter(b => b && b.type === type).length;
 
-function cityScreen(s, ctx, me, mk, canAct, send, redraw) {
-  const { fx, prev } = ctx;
+function cityTab(s, ctx, me, mk, canAct, send, redraw, info) {
+  const { fx } = ctx;
+  const { needEvent, incoming, old } = info;
   const t = TRIBES.find(x => x.id === me.tribe);
   const L = look(me.tribe);
   const m = E.modifiers(me);
-  const income = E.production(me);
   const sc = E.score(me);
-  const old = prev && prev.players && prev.players[mk] && !prev.players[mk].hidden ? prev.players[mk] : null;
+  const ready = (s.ready || {})[mk];
 
-  const tribe = H('section', { class: 'la-card la-mytribe' },
-    H('div', { html: tribeCard(me.tribe) }),
-    H('div', { class: 'la-grid' },
-      H('h3', {}, `เมืองของ${L.th}`),
-      H('p', { class: 'la-soft' }, `${t.name} · ${t.theme} ใช้ความสามารถบนการ์ดให้คุ้มเพื่อชิงฉายา World Sovereign`),
-      H('div', { class: 'la-summary' }, H('span', { class: 'la-emb', html: emblem(me.tribe, 28) }), `คะแนนตอนนี้ ${sc.total}`, ` · การ์ดเทค ${me.techs.length} ใบ`, ` · โบราณวัตถุ ${me.relics || 0} ชิ้น`)));
+  // แถบเตือนสิ่งที่รอคุณอยู่
+  const alerts = [];
+  if (needEvent) {
+    const ev = EVENT_BY_ID[s.event];
+    alerts.push(H('button', { class: 'la-alert', type: 'button', onclick: () => { ui.introOpen = true; redraw(); } },
+      H('b', {}, `การ์ดโลก${ev ? ` ${ev.th || ev.name}` : ''} ยังไม่ได้ตอบ`), H('span', {}, 'ตอบ ›')));
+  }
+  if (incoming) {
+    alerts.push(H('button', { class: 'la-alert', type: 'button', onclick: () => { ui.tab = 'diplo'; redraw(); } },
+      H('b', {}, `มีข้อเสนอหรือคำชวนรอคำตอบ ${incoming} เรื่อง`), H('span', {}, 'ดู ›')));
+  }
+  if (ready && s.phase === 'plan') alerts.push(H('p', { class: 'la-warn' }, 'กดพร้อมแล้ว ถ้าจะสั่งเพิ่มให้กด "ยกเลิกพร้อม" ก่อน'));
 
-  const res = H('section', { class: 'la-card', 'data-tour': 'res' },
-    H('div', { class: 'la-kicker' }, 'ทรัพยากร (ตัวเลขสีเขียวคือที่จะได้ตอนจบรอบ)'),
-    H('div', { class: 'la-res' }, RESOURCES.map(r => {
-      const num = H('span', { class: 'num' }, String(me.res[r]));
-      if (old && old.res && old.res[r] !== me.res[r] && !fx.reduced()) fx.countUp(num, old.res[r], me.res[r]);
-      return H('div', { class: 'la-r' },
-        H('span', { class: 'la-rtop', html: ICON[r] + `<span>${RESOURCE_LABELS[r]}</span>` }),
-        num,
-        H('small', {}, `+${income[r]}/รอบ`));
-    })));
+  // เผ่าของเรา: ย่อไว้หนึ่งบรรทัด แตะเพื่อดูความสามารถ
+  const tribe = H('section', { class: 'la-tribeline' },
+    H('div', { class: 'la-tribeline-row' },
+      H('span', { class: 'la-emb', html: emblem(me.tribe, 34) }),
+      H('div', { class: 'la-tribeline-t' }, H('b', {}, `${L.th} · ${me.name}`), H('span', {}, `คะแนน ${sc.total} · เทค ${me.techs.length} · โบราณวัตถุ ${me.relics || 0}`)),
+      H('button', { class: 'btn ghost light la-btn la-small', type: 'button', 'aria-expanded': String(ui.perks), onclick: () => { ui.perks = !ui.perks; redraw(); } }, ui.perks ? 'ซ่อน' : 'ความสามารถเผ่า')),
+    ui.perks ? H('p', { class: 'la-soft' }, `${t.name} แห่ง ${t.theme}: ${describePerks(t.perks)}`) : null);
 
-  const slots = H('div', { class: 'la-slots' });
-  me.slots.forEach((b, i) => {
-    if (b) {
-      const info = BUILDINGS[b.type];
-      const order = { type: 'upgrade', slot: i };
-      const q = E.quote(s, mk, order);
-      const v = E.validate(s, mk, order);
-      const card = H('div', { class: 'la-slot' },
-        H('span', { class: 'la-bart', html: buildingArt(b.type, b.level) }),
-        H('b', {}, info.label),
-        H('span', { class: 'la-lv', 'aria-label': `ระดับ ${b.level} จาก ${MAX_LEVEL}` }, Array.from({ length: MAX_LEVEL }, (_, k) => H('i', { class: k < b.level ? '' : 'off' }))),
-        H('span', { class: 'la-soft la-nw' }, 'ผลิต ', chip(info.produces, `+${b.level + (m.produce[b.type] || 0)}`), ' ต่อรอบ'),
-        b.level >= MAX_LEVEL
-          ? H('span', { class: 'la-soft' }, 'ระดับสูงสุดแล้ว')
-          : [H('span', { class: 'la-cost' }, 'ราคา', q.ok ? chips(q.cost) : null),
-            H('button', { class: 'btn la-btn', type: 'button', disabled: !canAct || !v.ok, onclick: () => send(order) }, `อัปเกรดเป็นระดับ ${b.level + 1}`)],
-        !v.ok && canAct && b.level < MAX_LEVEL ? H('span', { class: 'la-why' }, v.message) : null);
-      const was = old && old.slots && old.slots[i];
-      if (!fx.reduced() && old && (!was || was.level !== b.level)) fx.pop(card, { from: 0.85 });
-      slots.append(card);
-    } else {
-      slots.append(H('div', { class: 'la-slot empty' },
-        H('b', {}, `ช่องว่าง ${i + 1}`),
-        H('span', { class: 'la-soft' }, 'สร้างอาคารใหม่ได้ 1 หลัง'),
-        H('button', { class: 'btn la-btn', type: 'button', disabled: !canAct, onclick: () => { ui.picking = ui.picking === i ? null : i; redraw(); } },
-          ui.picking === i ? 'ปิดรายการ' : 'เลือกอาคาร')));
-      if (ui.picking === i && canAct) {
-        slots.append(H('div', { class: 'la-pick' },
-          H('div', { class: 'la-kicker' }, `สร้างในช่อง ${i + 1}`),
-          BUILDING_TYPES.map(type => {
-            const info = BUILDINGS[type];
-            const order = { type: 'build', building: type, slot: i };
-            const q = E.quote(s, mk, order);
-            const v = E.validate(s, mk, order);
-            return H('div', { class: 'la-pick-row' },
-              H('div', {}, H('span', { class: 'la-bart sm', html: buildingArt(type, 1) }), H('b', {}, info.label), ' ', H('span', { class: 'la-soft la-nw' }, 'ผลิต ', chip(info.produces, `+${1 + (m.produce[type] || 0)}`), ' ต่อรอบ'),
-                owned(me, type) ? H('span', { class: 'la-soft' }, ` · มีแล้ว ${owned(me, type)} หลัง`) : null),
-              H('button', { class: 'btn sun la-btn', type: 'button', disabled: !v.ok, title: v.ok ? '' : v.message, onclick: () => { ui.picking = null; send(order); } },
-                'สร้าง ', q.ok ? chips(q.cost) : null));
-          })));
-      }
+  // อาคาร 4 ช่อง: แตะเพื่อสร้าง อัปเกรด หรือเปลี่ยน
+  const slots = H('div', { class: 'la-slots2' }, me.slots.map((b, i) => {
+    const open = () => { ui.sheet = { slot: i }; redraw(); };
+    if (!b) {
+      return H('button', { class: 'la-slot2 empty', type: 'button', disabled: !canAct, onclick: open, 'aria-label': `ช่องว่าง ${i + 1} สร้างอาคาร` },
+        H('b', {}, '+ สร้างอาคาร'), H('small', {}, `ช่อง ${i + 1}`));
     }
-  });
+    const binfo = BUILDINGS[b.type];
+    const card = H('button', { class: 'la-slot2', type: 'button', disabled: !canAct, onclick: open, 'aria-label': `${binfo.label} ระดับ ${b.level} แตะเพื่ออัปเกรดหรือเปลี่ยน` },
+      H('span', { class: 'la-bart sm', html: buildingArt(b.type, b.level) }),
+      H('span', { class: 'la-slot2-t' },
+        H('b', {}, binfo.label),
+        H('span', { class: 'la-lv', 'aria-hidden': 'true' }, Array.from({ length: MAX_LEVEL }, (_, k) => H('i', { class: k < b.level ? '' : 'off' }))),
+        H('small', {}, `${RESOURCE_LABELS[binfo.produces]} +${b.level + (m.produce[b.type] || 0)}`)));
+    const was = old && old.slots && old.slots[i];
+    if (!fx.reduced() && old && (!was || was.level !== b.level || was.type !== b.type)) fx.pop(card, { from: 0.85 });
+    return card;
+  }));
 
-  const acts = H('div', { class: 'la-acts' }, CITY_ACTS.map(type => {
+  // คำสั่งเก็บคะแนน: กดครั้งเดียวสั่งเลย
+  const acts = H('div', { class: 'la-acts2' }, CITY_ACTS.map(type => {
     const order = { type };
     const q = E.quote(s, mk, order);
     const v = E.validate(s, mk, order);
     const cat = ACTION_CAT[type];
     const full = cat ? sc.categories[cat] >= SCORE[cat].cap : false;
-    return H('div', { class: 'la-act' },
-      H('div', {}, H('b', {}, ACTIONS[type].label), H('p', { class: 'la-soft' }, ACTION_TEXT[type](me, m, s))),
-      H('button', { class: 'btn sun la-btn', type: 'button', 'aria-label': `${ACTIONS[type].label} ใช้ 1 แอ็กชัน`, disabled: !canAct || !v.ok, onclick: () => send(order) }, q.ok ? chips(q.cost) : 'ทำ'),
-      full ? H('span', { class: 'la-why' }, `หมวด${SCORE[cat].label}เต็มเพดานแล้ว ทำต่อไม่ได้คะแนนเพิ่ม`) : null,
-      !v.ok && canAct ? H('span', { class: 'la-why' }, v.message) : null);
+    const why = canAct ? whyNot(s, mk, order, v) : '';
+    return H('button', {
+      class: 'la-act2' + (v.ok ? '' : ' off'),
+      type: 'button',
+      disabled: !canAct || !v.ok,
+      title: ACTION_TEXT[type](me, m, s),
+      'aria-label': `${ACTIONS[type].label} ใช้ 1 แอ็กชัน${why ? ` (${why})` : ''}`,
+      onclick: () => send(order),
+    }, H('b', {}, ACTIONS[type].label),
+    H('span', { class: 'la-act2-c' }, q.ok ? chips(q.cost) : null),
+    why ? H('em', {}, why) : full ? H('em', {}, 'หมวดนี้เต็มแล้ว') : H('small', {}, ACTION_SHORT[type]));
   }));
 
+  // ตลาด: ย่อไว้ แตะเพื่อเปิด
   const tradesLeft = MARKET.tradesPerRound + m.extraTrades - me.trades;
   const select = (value, onchange, label) => H('select', { 'aria-label': label, disabled: !canAct, onchange: e => onchange(e.target.value) },
     RESOURCES.map(r => H('option', { value: r, selected: r === value }, RESOURCE_LABELS[r])));
   const tradeOrder = { type: 'trade', give: ui.give, get: ui.get };
   const tv = E.validate(s, mk, tradeOrder);
-  const market = H('section', { class: 'la-card', 'data-tour': 'market' },
-    H('h3', {}, 'ตลาด'),
-    H('p', { class: 'la-soft' }, `แลก ${m.tradeRate} ต่อ 1 ไม่ใช้แอ็กชัน เหลือ ${tradesLeft} ครั้งในรอบนี้`),
-    H('div', { class: 'la-market' },
-      'ให้', select(ui.give, v => { ui.give = v; redraw(); }, 'ทรัพยากรที่ให้'),
-      'รับ', select(ui.get, v => { ui.get = v; redraw(); }, 'ทรัพยากรที่รับ'),
-      H('button', { class: 'btn la-btn', type: 'button', disabled: !canAct || !tv.ok, onclick: () => send(tradeOrder) }, 'แลก')),
-    !tv.ok && canAct ? H('span', { class: 'la-why' }, tv.message) : null);
+  const market = H('section', { class: 'la-card la-market2', 'data-tour': 'market' },
+    H('button', { class: 'la-row-btn', type: 'button', 'aria-expanded': String(ui.marketOpen), onclick: () => { ui.marketOpen = !ui.marketOpen; redraw(); } },
+      H('b', {}, `ตลาด · แลก ${m.tradeRate} ต่อ 1`), H('span', {}, `เหลือ ${tradesLeft} ครั้ง ${ui.marketOpen ? '▴' : '▾'}`)),
+    ui.marketOpen ? [
+      H('p', { class: 'la-soft' }, 'ไม่ใช้แอ็กชัน ใช้ตอนขาดของนิดเดียว'),
+      H('div', { class: 'la-market' },
+        'ให้', select(ui.give, v => { ui.give = v; redraw(); }, 'ทรัพยากรที่ให้'),
+        'รับ', select(ui.get, v => { ui.get = v; redraw(); }, 'ทรัพยากรที่รับ'),
+        H('button', { class: 'btn la-btn', type: 'button', disabled: !canAct || !tv.ok, onclick: () => send(tradeOrder) }, 'แลก')),
+      !tv.ok && canAct ? H('span', { class: 'la-why' }, whyNot(s, mk, tradeOrder, tv)) : null,
+      m.focusIncome > 0 ? H('div', { class: 'la-market' }, `ทรัพยากรเสริม +${m.focusIncome} ตอนจบรอบ:`, select(me.focus, v => send({ type: 'focus', resource: v }), 'ทรัพยากรเสริม')) : null,
+    ] : null);
 
-  const focus = m.focusIncome > 0 ? H('section', { class: 'la-card' },
-    H('h3', {}, 'ทรัพยากรเสริม'),
-    H('p', { class: 'la-soft' }, `รับ +${m.focusIncome} ตอนจบรอบ เลือกชนิดได้ทุกรอบ`),
-    H('div', { class: 'la-market' }, select(me.focus, v => send({ type: 'focus', resource: v }), 'ทรัพยากรเสริม'))) : null;
+  // ผู้ส่งสาร: คำแนะนำข้อแรกหนึ่งบรรทัด แตะเพื่ออ่านทั้งหมด
+  const brief = roundBrief(s, mk);
+  const ms = brief.messenger;
+  const tip = ms && (ms.tips[0] ? ms.tips[0].text : ms.hello);
+  const herald = tip ? H('button', { class: 'la-herald-line', type: 'button', onclick: () => { ui.introOpen = true; redraw(); } },
+    H('span', { class: 'la-face sm', html: portrait(ms.tribe, { size: 36 }) }),
+    H('span', {}, H('b', {}, `${ms.name}: `), tip)) : null;
 
+  return H('div', { class: 'la-grid la-city' },
+    alerts.length ? H('div', { class: 'la-grid' }, alerts) : null,
+    tribe,
+    H('section', { class: 'la-block', 'data-tour': 'slots' },
+      H('div', { class: 'la-block-h' }, H('b', {}, 'อาคารในเมือง'), H('span', {}, 'แตะเพื่อสร้าง อัปเกรด หรือเปลี่ยน')),
+      slots),
+    H('section', { class: 'la-block', 'data-tour': 'acts' },
+      H('div', { class: 'la-block-h' }, H('b', {}, 'คำสั่ง'), H('span', {}, 'ใช้คำสั่งละ 1 แอ็กชัน')),
+      acts),
+    market,
+    herald);
+}
+
+// ---------- แท็บการ์ด: การ์ดปฏิบัติการในมือ และการ์ดเทค ----------
+function cardsTab(s, ctx, me, mk, canAct, send, old) {
+  const { fx } = ctx;
   const newTech = !!(old && old.techs && me.techs.length > old.techs.length);
   const techGrid = H('div', { class: 'la-tcs', html: me.techs.map((id, i) => techCard(id, newTech && i === me.techs.length - 1)).join('') });
   if (newTech) {
     const c = TECH_BY_ID[me.techs[me.techs.length - 1]];
     if (c) ctx.toast(`ค้นพบเทคโนโลยี ${c.name} (${c.th})`);
-    if (!fx.reduced()) ctx.after(() => { if (techGrid.lastElementChild) fx.pop(techGrid.lastElementChild, { from: 0.6 }); });
+    if (!fx.reduced()) requestAnimationFrame(() => { if (techGrid.lastElementChild) fx.pop(techGrid.lastElementChild, { from: 0.6 }); });
   }
-  const techs = H('section', { class: 'la-card' },
-    H('h3', {}, `การ์ดเทคโนโลยี (${me.techs.length})`),
-    me.techs.length ? techGrid : H('p', { class: 'la-soft' }, 'ยังไม่มี กดวิจัยเพื่อจั่วการ์ด'));
-
-  const hand = handSection(s, ctx, me, mk, canAct, send, old);
-  const diplo = s.offers ? diplomacySection(s, ctx, me, mk, canAct, send, redraw) : null;
-
-  const ready = (s.ready || {})[mk];
   return H('div', { class: 'la-grid' },
-    tribe,
-    hand,
-    diplo,
-    ready && s.phase === 'plan' ? H('p', { class: 'la-warn' }, 'กดพร้อมแล้ว ถ้าจะสั่งเพิ่มให้กด "ยกเลิกพร้อม" ก่อน') : null,
-    H('div', { class: 'la-grid two' },
-      H('div', { class: 'la-grid' }, res, H('section', { class: 'la-card', 'data-tour': 'slots' }, H('h3', {}, 'อาคารในเมือง'), slots)),
-      H('div', { class: 'la-grid' }, H('section', { class: 'la-card', 'data-tour': 'acts' }, H('h3', {}, 'คำสั่ง (ใช้ 1 แอ็กชัน)'), acts), market, focus, techs)));
+    handSection(s, ctx, me, mk, canAct, send, old),
+    H('section', { class: 'la-card' },
+      H('h3', {}, `การ์ดเทคโนโลยี (${me.techs.length})`),
+      me.techs.length ? techGrid : H('p', { class: 'la-soft' }, 'ยังไม่มี กดวิจัยในหน้าเมืองเพื่อจั่วการ์ด')));
+}
+
+// ---------- แผ่นตัวเลือกของช่องอาคาร ----------
+function sheetShell(label, close, body) {
+  const box = H('section', { class: 'la-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+    H('div', { class: 'la-sheet-grip', 'aria-hidden': 'true' }), body);
+  requestAnimationFrame(() => { const f = box.querySelector('button:not([disabled])'); if (f && box.isConnected) f.focus({ preventScroll: true }); });
+  return H('div', { class: 'la-sheetwrap' }, H('button', { class: 'la-scrim', type: 'button', 'aria-label': 'ปิด', tabindex: '-1', onclick: close }), box);
+}
+
+function buildingSheet(s, me, mk, canAct, send, redraw) {
+  const i = ui.sheet.slot;
+  const b = me.slots[i];
+  const m = E.modifiers(me);
+  const close = () => { ui.sheet = null; redraw(); };
+  const option = (order, title, sub, primary) => {
+    const q = E.quote(s, mk, order);
+    const v = E.validate(s, mk, order);
+    const why = canAct ? whyNot(s, mk, order, v) : '';
+    return H('button', {
+      class: 'la-opt' + (primary ? ' primary' : '') + (v.ok ? '' : ' off'),
+      type: 'button',
+      disabled: !canAct || !v.ok,
+      onclick: () => { ui.sheet = null; send(order); },
+    }, H('span', { class: 'la-opt-t' }, H('b', {}, title), H('small', {}, sub)),
+    H('span', { class: 'la-opt-c' }, q.ok ? chips(q.cost) : null, why ? H('em', {}, why) : null));
+  };
+  const head = (title, sub) => H('div', { class: 'la-sheet-h' },
+    b ? H('span', { class: 'la-bart sm', html: buildingArt(b.type, b.level) }) : null,
+    H('div', {}, H('h3', {}, title), H('p', { class: 'la-soft' }, sub)),
+    H('button', { class: 'la-ico', type: 'button', 'aria-label': 'ปิด', onclick: close, html: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>') }));
+  const makes = type => `${RESOURCE_LABELS[BUILDINGS[type].produces]} +`;
+  if (!b) {
+    return sheetShell(`สร้างอาคารในช่อง ${i + 1}`, close, H('div', { class: 'la-grid' },
+      head(`สร้างอาคารในช่อง ${i + 1}`, 'ใช้ 1 แอ็กชัน อาคารผลิตทรัพยากรทุกรอบ'),
+      BUILDING_TYPES.map(type => option({ type: 'build', building: type, slot: i }, BUILDINGS[type].label, `${makes(type)}${1 + (m.produce[type] || 0)} ทุกรอบ${owned(me, type) ? ` · มีแล้ว ${owned(me, type)} หลัง` : ''}`, false))));
+  }
+  const info = BUILDINGS[b.type];
+  const newLv = Math.max(1, b.level - CONVERT.levelDrop);
+  const back = E.convertRefund(b.type);
+  return sheetShell(`${info.label} ระดับ ${b.level}`, close, H('div', { class: 'la-grid' },
+    head(info.label, `ระดับ ${b.level}/${MAX_LEVEL} · ผลิต${makes(b.type)}${b.level + (m.produce[b.type] || 0)} ทุกรอบ`),
+    b.level < MAX_LEVEL
+      ? option({ type: 'upgrade', slot: i }, `อัปเกรดเป็นระดับ ${b.level + 1}`, `${makes(b.type)}${b.level + 1 + (m.produce[b.type] || 0)} ทุกรอบ · คะแนนเมือง +${SCORE.city.perLevel} · 1 แอ็กชัน`, true)
+      : H('p', { class: 'la-soft' }, 'อาคารนี้ระดับสูงสุดแล้ว'),
+    H('div', { class: 'la-block-h' }, H('b', {}, 'เปลี่ยนเป็นอาคารอื่น'), H('span', {}, '1 แอ็กชัน')),
+    BUILDING_TYPES.filter(type => type !== b.type).map(type => option({ type: 'convert', slot: i, building: type }, BUILDINGS[type].label, `${makes(type)}${newLv + (m.produce[type] || 0)} ทุกรอบ · ระดับ ${newLv}`, false)),
+    H('p', { class: 'la-note' }, `จ่ายค่าสร้างอาคารใหม่ ได้ค่าสร้าง${info.label}คืนครึ่งหนึ่ง (`, chips(back), `) ระดับลดลง ${CONVERT.levelDrop} ขั้น ต่ำสุดระดับ 1`)));
+}
+
+// ---------- หน้าต่างต้นรอบ: ผู้ดำเนินเกม การ์ดเนื้อเรื่อง การ์ดโลก ผู้ส่งสาร ----------
+function introModal(s, ctx, me, mk, canAct, send, redraw) {
+  const close = () => { ui.introOpen = false; redraw(); };
+  const ended = s.phase === 'end';
+  const body = H('div', { class: 'la-grid' },
+    H('div', { class: 'la-sheet-h' },
+      H('div', {}, H('div', { class: 'la-kicker' }, ended ? 'จบ Season 1' : `รอบ ${s.round}/${s.maxRounds}`), H('h3', {}, ended ? 'The First Revelation' : (CHAPTERS[s.round - 1] || {}).title)),
+      H('button', { class: 'la-ico', type: 'button', 'aria-label': 'ปิด', onclick: close, html: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>') })),
+    heraldPanel(s, ctx, me, mk, redraw, true),
+    storyPanel(s, me),
+    eventCard(s, me, mk, canAct, send),
+    H('button', { class: 'btn sun la-btn la-intro-go', type: 'button', onclick: close }, me && !ended ? 'เริ่มวางแผน' : 'ปิด'));
+  const wrap = sheetShell('เรื่องของรอบนี้', close, body);
+  wrap.classList.add('intro');
+  return wrap;
 }
 
 // ---------- การทูต: ค้าขายกับเผ่าอื่น และพันธมิตร ----------

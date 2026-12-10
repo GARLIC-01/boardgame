@@ -439,3 +439,41 @@ test('ทุกการ์ดปฏิบัติการเล่นได�
     E.resolveRound(g);
   }
 });
+
+test('เปลี่ยนอาคาร: ใช้ 1 แอ็กชัน จ่ายค่าสร้างใหม่ ได้คืนครึ่งหนึ่ง และระดับลดลงหนึ่งขั้น', async () => {
+  const { CONVERT } = await import('../js/games/last-age/rules.js');
+  let g = E.createGame([{ seat: 's0', name: 'A', tribe: 'human' }, { seat: 's1', name: 'B', tribe: 'sylvan' }], { seed: 4 });
+  const p = g.players.s0;
+  for (const r of Object.keys(p.res)) p.res[r] = 20;
+  p.ap = 5;
+  p.slots[0] = { type: 'farm', level: 3 };
+  const before = { ...p.res };
+  const ap = p.ap;
+  assert.equal(E.validate(g, 's0', { type: 'convert', slot: 0, building: 'farm' }).ok, false, 'เปลี่ยนเป็นชนิดเดิมไม่ได้');
+  assert.equal(E.validate(g, 's0', { type: 'convert', slot: 1, building: 'mine' }).ok, false, 'ช่องว่างเปลี่ยนไม่ได้');
+  g = E.placeOrder(g, 's0', { type: 'convert', slot: 0, building: 'academy' });
+  const after = g.players.s0;
+  assert.deepEqual(after.slots[0], { type: 'academy', level: 3 - CONVERT.levelDrop });
+  assert.equal(after.ap, ap - 1);
+  // ฟาร์มราคา ไม้ 3 ทอง 2 คืน ไม้ 1 ทอง 1 / สถาบันราคา วัสดุ 3 ทอง 3
+  assert.equal(after.res.wood, before.wood + 1);
+  assert.equal(after.res.gold, before.gold + 1 - 3);
+  assert.equal(after.res.materials, before.materials - 3);
+  // ระดับ 1 เปลี่ยนแล้วยังเป็นระดับ 1
+  g.players.s0.slots[1] = { type: 'mine', level: 1 };
+  g = E.placeOrder(g, 's0', { type: 'convert', slot: 1, building: 'embassy' });
+  assert.equal(g.players.s0.slots[1].level, 1);
+});
+
+test('เปลี่ยนอาคารได้แม้ของไม่พอจ่ายเต็ม ถ้าค่าที่ได้คืนช่วยให้พอ', () => {
+  let g = E.createGame([{ seat: 's0', name: 'A', tribe: 'human' }, { seat: 's1', name: 'B', tribe: 'sylvan' }], { seed: 4 });
+  const p = g.players.s0;
+  for (const r of Object.keys(p.res)) p.res[r] = 0;
+  p.res.gold = 2; p.res.materials = 3;
+  p.ap = 2;
+  p.slots[0] = { type: 'farm', level: 2 };
+  // สถาบันต้องใช้ทอง 3 มีทอง 2 แต่ได้ทองคืน 1 จากฟาร์ม
+  assert.equal(E.validate(g, 's0', { type: 'convert', slot: 0, building: 'academy' }).ok, true);
+  g = E.placeOrder(g, 's0', { type: 'convert', slot: 0, building: 'academy' });
+  assert.equal(g.players.s0.res.gold, 0);
+});

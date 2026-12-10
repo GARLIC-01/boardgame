@@ -5,6 +5,7 @@ import { summarizeRound } from './chronicle.js';
 import {
   ROUNDS, PLAYERS, MIN_PLAYERS, AP_PER_ROUND, SLOTS, MAX_LEVEL, LOG_LIMIT, RESOURCES, START_RESOURCES, BASE_INCOME,
   TRIBES, BUILDINGS, BUILDING_TYPES, MARKET, ACTIONS, EXPEDITION, SCORE, ARMY, CORE, PACT, DEAL,
+  CONVERT,
 } from './rules.js';
 import { TECH_CARDS, TECH_BY_ID, WORLD_EVENTS, EVENT_BY_ID, CHAPTERS, ACTION_CARDS, ACTION_BY_ID } from './cards.js';
 import { createMap, withIndex, neighbors, reveal, distance, TERRAIN } from './map.js';
@@ -346,6 +347,15 @@ export function quote(state, seat, order) {
       if (b.level >= MAX_LEVEL) return bad('level', 'อัปเกรดสุดแล้ว');
       return { ok: true, ap: 1, cost: discounted(scaled(BUILDINGS[b.type].cost, b.level), m.buildDiscount) };
     }
+    case 'convert': {
+      // เปลี่ยนอาคารเดิมเป็นชนิดอื่น: จ่ายค่าสร้างใหม่ ได้ค่าสร้างเดิมคืนครึ่งหนึ่ง ระดับลดลงหนึ่งขั้น
+      if (!slotOk(order.slot)) return bad('slot', 'ช่องไม่ถูกต้อง');
+      const b = p.slots[order.slot];
+      if (!b) return bad('slot', 'ช่องนี้ว่าง');
+      if (!BUILDING_TYPES.includes(order.building)) return bad('building', 'ไม่มีอาคารนี้');
+      if (order.building === b.type) return bad('building', 'เป็นอาคารนี้อยู่แล้ว');
+      return { ok: true, ap: 1, cost: discounted(BUILDINGS[order.building].cost, m.buildDiscount), refund: convertRefund(b.type) };
+    }
     case 'research':
       if (!p.deck.length) return bad('deck', 'ค้นพบเทคโนโลยีครบแล้ว');
       return { ok: true, ap: 1, cost: discounted(ACTIONS.research.cost, m.researchDiscount) };
@@ -451,6 +461,16 @@ export function quote(state, seat, order) {
   }
 }
 
+// ค่าสร้างที่ได้คืนเมื่อเปลี่ยนอาคาร (ครึ่งหนึ่งของราคาตั้ง ปัดลง)
+export function convertRefund(type) {
+  const out = {};
+  for (const [r, n] of Object.entries(BUILDINGS[type].cost)) {
+    const back = Math.floor(n * CONVERT.refundShare);
+    if (back > 0) out[r] = back;
+  }
+  return out;
+}
+
 export function validate(state, seat, order) {
   const q = quote(state, seat, order);
   if (!q.ok) return q;
@@ -479,6 +499,11 @@ export function applyOrder(state, seat, order) {
     case 'upgrade':
       p.slots[order.slot].level += 1;
       break;
+    case 'convert': {
+      const was = p.slots[order.slot];
+      p.slots[order.slot] = { type: order.building, level: Math.max(1, was.level - CONVERT.levelDrop) };
+      break;
+    }
     case 'research':
       p.techs.push(p.deck.shift());
       p.points.technology += SCORE.technology.perTech;

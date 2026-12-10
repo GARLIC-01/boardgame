@@ -36,6 +36,9 @@ export const BUILDINGS = {
 
 export const BUILDING_TYPES = Object.keys(BUILDINGS);
 
+// เปลี่ยนอาคาร: ได้ค่าสร้างเดิมคืนครึ่งหนึ่ง และระดับลดลงหนึ่งขั้น (ต่ำสุดระดับ 1)
+export const CONVERT = { refundShare: 0.5, levelDrop: 1 };
+
 // ตลาด NPC: แลกทรัพยากรชนิดใดก็ได้ในอัตราคงที่ จำกัดจำนวนครั้งต่อรอบเพื่อกันการปั๊ม
 export const MARKET = { rate: 3, tradesPerRound: 2 };
 
